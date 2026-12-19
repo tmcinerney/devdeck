@@ -10,6 +10,14 @@ It needs devenv 2.4 or later with its native process manager
 (`process.manager.implementation = "native";` in `devenv.nix`), whose socket it reads.
 It runs on macOS and Linux.
 
+![devdeck showing five stacks, one stack's processes and their interleaved logs](docs/hero.png)
+
+When something breaks, the stack and process turn red and the log shows why:
+
+![A worker that gave up after five restarts, with its traceback](docs/failing-stack.png)
+
+The screenshots use made-up stacks; `scripts/screenshots.sh` regenerates them.
+
 ## Install
 
 With Nix, run it once or install it from the flake:

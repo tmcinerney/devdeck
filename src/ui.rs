@@ -299,17 +299,55 @@ pub fn run(mode: Mode) -> Result<Exit> {
 
 /// Render one frame to text at a given size, after letting attach streams fill in for a
 /// moment. For layout checks and docs; reads only.
-pub fn snapshot(mode: Mode, width: u16, height: u16, keys: &str) -> Result<String> {
+pub fn snapshot(
+    mode: Mode,
+    width: u16,
+    height: u16,
+    keys: &str,
+    demo: bool,
+    html: bool,
+) -> Result<String> {
     use ratatui::backend::TestBackend;
     let (tx, rx) = mpsc::sync_channel(QUEUE);
     let mut app = App::new(mode, tx);
-    app.handle_msg(Msg::Stacks(discovery::discover()));
-    let until = Instant::now() + Duration::from_millis(1500);
-    while Instant::now() < until {
-        while let Ok(msg) = rx.try_recv() {
-            app.handle_msg(msg);
+    if demo {
+        // Made-up stacks: no sockets are attached and no ports are probed.
+        app.host = "dev@laptop".into();
+        app.http_running = true;
+        let stacks = crate::demo::stacks();
+        for s in &stacks {
+            app.attached.insert(s.key(), 0);
+            app.logs_live.insert(s.key());
+            for p in s.processes.iter().filter(|p| p.phase == Phase::Ready) {
+                for b in p.ports.iter().filter(|b| b.name == "http") {
+                    app.http
+                        .insert((s.key(), p.name.clone(), b.port), Http::Status(200));
+                }
+            }
         }
-        thread::sleep(Duration::from_millis(50));
+        for (wt, name, stream, text) in crate::demo::logs() {
+            if let Some(s) = stacks.iter().find(|s| s.name() == wt) {
+                app.push_log((s.key(), name.into()), stream, text.into());
+            }
+        }
+        app.handle_msg(Msg::Stacks(stacks));
+        // Show phases as minutes old rather than just seen.
+        let then = Instant::now()
+            .checked_sub(Duration::from_secs(4 * 60))
+            .unwrap_or_else(Instant::now);
+        for (_, since, seen) in app.phase_since.values_mut() {
+            *since = then;
+            *seen = true;
+        }
+    } else {
+        app.handle_msg(Msg::Stacks(discovery::discover()));
+        let until = Instant::now() + Duration::from_millis(1500);
+        while Instant::now() < until {
+            while let Ok(msg) = rx.try_recv() {
+                app.handle_msg(msg);
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
     }
     for c in keys.chars() {
         let code = match c {
@@ -327,9 +365,15 @@ pub fn snapshot(mode: Mode, width: u16, height: u16, keys: &str) -> Result<Strin
             break;
         }
     }
+    if demo {
+        app.status = None;
+    }
     let mut term = ratatui::Terminal::new(TestBackend::new(width, height))?;
     term.draw(|f| app.draw(f))?;
     let buf = term.backend().buffer();
+    if html {
+        return Ok(buffer_html(buf, width, height));
+    }
     let mut out = String::new();
     for y in 0..height {
         let mut line = String::new();
@@ -340,6 +384,69 @@ pub fn snapshot(mode: Mode, width: u16, height: u16, keys: &str) -> Result<Strin
         out.push('\n');
     }
     Ok(out)
+}
+
+/// The frame as HTML spans with inline colours, for rendering screenshots.
+fn buffer_html(buf: &ratatui::buffer::Buffer, width: u16, height: u16) -> String {
+    use ratatui::style::{Color, Modifier};
+    fn css(c: Color, fallback: &str) -> String {
+        match c {
+            Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+            Color::Black => "#1e1e2e".into(),
+            Color::Red => "#f38ba8".into(),
+            Color::Green => "#a6e3a1".into(),
+            Color::Yellow => "#f9e2af".into(),
+            Color::Blue => "#89b4fa".into(),
+            Color::Magenta => "#cba6f7".into(),
+            Color::Cyan => "#89dceb".into(),
+            Color::Gray => "#bac2de".into(),
+            Color::DarkGray => "#585b70".into(),
+            Color::LightRed => "#eba0ac".into(),
+            Color::LightGreen => "#94e2d5".into(),
+            Color::LightYellow => "#fab387".into(),
+            Color::LightBlue => "#74c7ec".into(),
+            Color::LightMagenta => "#f5c2e7".into(),
+            Color::LightCyan => "#94e2d5".into(),
+            Color::White => "#cdd6f4".into(),
+            _ => fallback.into(),
+        }
+    }
+    let mut out = String::new();
+    for y in 0..height {
+        let mut x = 0;
+        while x < width {
+            let cell = &buf[(x, y)];
+            let style = (cell.fg, cell.bg, cell.modifier);
+            let mut text = String::new();
+            while x < width && {
+                let c = &buf[(x, y)];
+                (c.fg, c.bg, c.modifier) == style
+            } {
+                let sym = buf[(x, y)].symbol();
+                for ch in sym.chars() {
+                    match ch {
+                        '<' => text.push_str("&lt;"),
+                        '>' => text.push_str("&gt;"),
+                        '&' => text.push_str("&amp;"),
+                        c => text.push(c),
+                    }
+                }
+                x += 1;
+            }
+            let bold = if style.2.contains(Modifier::BOLD) {
+                "font-weight:700;"
+            } else {
+                ""
+            };
+            out.push_str(&format!(
+                "<span style=\"color:{};background:{};{bold}\">{text}</span>",
+                css(style.0, "inherit"),
+                css(style.1, "transparent"),
+            ));
+        }
+        out.push('\n');
+    }
+    out
 }
 
 fn event_loop(

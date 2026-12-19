@@ -1,6 +1,7 @@
 mod actions;
 mod cli;
 mod config;
+mod demo;
 mod discovery;
 mod health;
 mod protocol;
@@ -230,6 +231,12 @@ enum Cmd {
         /// Render the stack chooser instead of the dashboard.
         #[arg(long)]
         picker: bool,
+        /// Use made-up stacks and logs instead of this machine's (for docs).
+        #[arg(long)]
+        demo: bool,
+        /// Print HTML with colours instead of plain text.
+        #[arg(long)]
+        html: bool,
     },
 }
 
@@ -337,7 +344,13 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Snapshot { size, keys, picker } => {
+        Cmd::Snapshot {
+            size,
+            keys,
+            picker,
+            demo,
+            html,
+        } => {
             let (w, h) = size
                 .split_once('x')
                 .ok_or_else(|| anyhow::anyhow!("use WIDTHxHEIGHT"))?;
@@ -346,7 +359,10 @@ fn main() -> Result<()> {
             } else {
                 ui::Mode::Dashboard
             };
-            print!("{}", ui::snapshot(mode, w.parse()?, h.parse()?, &keys)?);
+            print!(
+                "{}",
+                ui::snapshot(mode, w.parse()?, h.parse()?, &keys, demo, html)?
+            );
             Ok(())
         }
     }
