@@ -3,6 +3,15 @@
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
+  # Public binary cache that CI fills from main. Nix asks before using a flake's
+  # nixConfig unless you're a trusted user; add these to nix.settings to skip the prompt.
+  nixConfig = {
+    extra-substituters = [ "https://devdeck.cachix.org" ];
+    extra-trusted-public-keys = [
+      "devdeck.cachix.org-1:YylXdrzBG+//sREgYQRltbw0at1k8SYcnbtjJ3EpQVw="
+    ];
+  };
+
   outputs =
     { self, nixpkgs, ... }:
     let

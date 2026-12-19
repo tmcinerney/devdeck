@@ -36,6 +36,9 @@ nix profile install github:tmcinerney/devdeck
 
 Both install the prebuilt release binary (signed and notarized on macOS), so nothing is
 compiled. `nix build github:tmcinerney/devdeck#from-source` builds from source instead.
+CI pushes builds from `main` to the public [devdeck.cachix.org](https://devdeck.cachix.org)
+cache, which the flake offers as a substituter (key
+`devdeck.cachix.org-1:YylXdrzBG+//sREgYQRltbw0at1k8SYcnbtjJ3EpQVw=`).
 
 With Home Manager, add the flake as an input and import its module:
 
