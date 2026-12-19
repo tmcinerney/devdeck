@@ -19,6 +19,7 @@ jobs:
   release-please:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
       pull-requests: write
@@ -36,6 +37,9 @@ jobs:
     needs: release-please
     # Runs for a new release, or a manual run (where release-please is skipped).
     if: always() && (needs.release-please.outputs.created == 'true' || github.event_name == 'workflow_dispatch')
+    # The signing secrets live in this environment, which only main can use.
+    environment: release
+    timeout-minutes: 45
     permissions:
       contents: read
     strategy:
@@ -55,6 +59,8 @@ jobs:
       # A step's own env isn't visible to its `if`, so the check lives here.
       TAG: ${{ needs.release-please.outputs.tag }}
       # Only a release is signed: a manual run builds unsigned.
+      IS_RELEASE: ${{ needs.release-please.outputs.created == 'true' }}
+      SECRETS_PRESENT: ${{ secrets.DEVELOPER_ID_P12_BASE64 != '' && secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.DEVELOPER_TEAM_ID != '' }}
       HAS_SIGNING: ${{ needs.release-please.outputs.created == 'true' && secrets.DEVELOPER_ID_P12_BASE64 != '' && secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.DEVELOPER_TEAM_ID != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,6 +80,15 @@ jobs:
       # owner's other Mac apps: a Developer ID certificate, and notarytool with an Apple
       # ID and app-specific password. DEVELOPER_ID_P12_BASE64, DEVELOPER_ID_P12_PASSWORD,
       # APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, DEVELOPER_TEAM_ID.
+      # A release must never ship unsigned because the secrets went missing.
+      - name: Check signing secrets (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          echo "Signing secrets available: $SECRETS_PRESENT"
+          if [ "$IS_RELEASE" = true ] && [ "$SECRETS_PRESENT" != true ]; then
+            echo "::error::Release build without signing secrets"; exit 1
+          fi
+
       - name: Sign and notarize (macOS)
         if: runner.os == 'macOS' && env.HAS_SIGNING == 'true'
         env:
@@ -122,13 +137,20 @@ jobs:
     needs: [release-please, build]
     if: needs.release-please.outputs.created == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
+      # Signed build provenance, checkable with `gh attestation verify <file> -R tmcinerney/devdeck`.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
       - name: Upload to the release
         env:
           GH_TOKEN: ${{ github.token }}
