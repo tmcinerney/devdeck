@@ -19,6 +19,9 @@ concurrency:
   group: audit-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_AUDIT_VERSION: 0.23.0
+
 jobs:
   audit:
     runs-on: ubuntu-latest
@@ -30,7 +33,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
-      - run: cargo install cargo-audit --locked
+      # Building cargo-audit takes over two minutes, so the binary is cached per version.
+      # Bump CARGO_AUDIT_VERSION to upgrade it.
+      - id: tool-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-${{ runner.os }}-${{ env.CARGO_AUDIT_VERSION }}
+      - if: steps.tool-cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-audit --locked --version "$CARGO_AUDIT_VERSION"
       # --deny warnings also fails on unmaintained or yanked crates. To keep one on purpose,
       # add `--ignore RUSTSEC-XXXX-NNNN` here with the reason.
       - run: cargo audit --deny warnings

@@ -7,7 +7,8 @@
 
 rustPlatform.buildRustPackage {
   pname = "devdeck";
-  version = "0.1.0";
+  # Release Please bumps Cargo.toml; read the version from there so the two never drift.
+  version = (lib.importTOML ../Cargo.toml).package.version;
   src = lib.cleanSourceWith {
     src = ../.;
     filter = path: _type: !(lib.hasInfix "/target" path || lib.hasInfix "/.devenv" path);
@@ -23,7 +24,9 @@ rustPlatform.buildRustPackage {
       --zsh <($out/bin/devdeck completions zsh)
   '';
 
-  # The tests talk to sockets and temp folders only; they run in the sandbox.
+  # CI runs the test suite on macOS and Linux; skipping it here saves a second, test-profile
+  # compile on every Nix build (CI and each Home Manager switch).
+  doCheck = false;
 
   meta = {
     description = "One terminal view across every running devenv stack";
