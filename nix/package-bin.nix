@@ -46,12 +46,15 @@ else
       runHook postInstall
     '';
 
-    postInstall = lib.optionalString (stdenvNoCC.buildPlatform.canExecute stdenvNoCC.hostPlatform) ''
-      installShellCompletion --cmd devdeck \
-        --bash <($out/bin/devdeck completions bash) \
-        --fish <($out/bin/devdeck completions fish) \
-        --zsh <($out/bin/devdeck completions zsh)
-    '';
+    # Completions come from running the binary, so on Linux they wait until autoPatchelf
+    # (in fixup) has made it runnable; on macOS fixup is skipped, so they run after install.
+    ${if stdenvNoCC.hostPlatform.isDarwin then "postInstall" else "postFixup"} =
+      lib.optionalString (stdenvNoCC.buildPlatform.canExecute stdenvNoCC.hostPlatform) ''
+        installShellCompletion --cmd devdeck \
+          --bash <($out/bin/devdeck completions bash) \
+          --fish <($out/bin/devdeck completions fish) \
+          --zsh <($out/bin/devdeck completions zsh)
+      '';
 
     doInstallCheck = stdenvNoCC.hostPlatform.isDarwin;
     installCheckPhase = ''
