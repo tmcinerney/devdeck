@@ -199,7 +199,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: true # pushes the pin branch
+          persist-credentials: false
+      # main requires signed commits, so the pin is committed through the GitHub API
+      # (which signs it) rather than with git in the runner.
       - name: Open the pin PR
         env:
           GH_TOKEN: ${{ github.token }}
@@ -208,11 +210,14 @@ jobs:
           set -euo pipefail
           python3 scripts/pin-nix-release.py "$TAG"
           branch="automation/nix-pin-${TAG}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -C "$branch"
-          git commit -am "chore(nix): use the ${TAG} release binaries"
-          git push --force origin "$branch"
+          repo="repos/$GITHUB_REPOSITORY"
+          gh api -X DELETE "$repo/git/refs/heads/$branch" 2>/dev/null || true
+          gh api "$repo/git/refs" -f ref="refs/heads/$branch" -f sha="$GITHUB_SHA" >/dev/null
+          gh api -X PUT "$repo/contents/nix/release.json" \
+            -f branch="$branch" \
+            -f message="chore(nix): use the ${TAG} release binaries" \
+            -f content="$(base64 -w0 nix/release.json)" \
+            -f sha="$(gh api "$repo/contents/nix/release.json?ref=$branch" -q .sha)" >/dev/null
           gh pr create --base main --head "$branch" \
             --title "chore(nix): use the ${TAG} release binaries" \
             --body "Points the Nix package at the [${TAG}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}) release archives. Merges itself once CI passes."
