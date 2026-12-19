@@ -18,3 +18,7 @@ change, and `scripts/screenshots.sh` regenerates the README images.
 
 Keep examples generic and defaults neutral: machine-specific choices belong in a
 user's config. Commits on `main` must be signed, and history is kept linear.
+
+Pull request titles use [conventional commits](https://www.conventionalcommits.org/)
+(`feat: …`, `fix: …`, `docs: …`), since squash merges make the title the commit message
+and Release Please builds the changelog and version bump from it.

@@ -250,9 +250,13 @@ devdeck snapshot 80x16 --picker
 
 ## Releases
 
-Pushing a tag such as `v0.2.0` builds macOS and Linux binaries and drafts a GitHub
-release. macOS builds are signed and notarized when the repository has the signing
-secrets (`DEVELOPER_ID_P12_BASE64`, `DEVELOPER_ID_P12_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `DEVELOPER_TEAM_ID`); without them the binaries are unsigned.
+Releases are cut by [Release Please](https://github.com/googleapis/release-please). It keeps a
+release pull request open on `main` that bumps the version and writes `CHANGELOG.md` from
+[conventional commit](https://www.conventionalcommits.org/) messages (`feat:` bumps the minor
+version while devdeck is 0.x, `fix:` the patch). Merging that pull request tags the release,
+publishes it, and builds macOS and Linux binaries for it. macOS builds are signed and notarized
+when the repository has the signing secrets (`DEVELOPER_ID_P12_BASE64`, `DEVELOPER_ID_P12_PASSWORD`,
+`APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `DEVELOPER_TEAM_ID`); without them the binaries are unsigned.
 
 ## License
 
