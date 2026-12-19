@@ -1,0 +1,317 @@
+//! Client for a devenv native process manager's control socket.
+//!
+//! AIDEV-NOTE: This protocol is internal to devenv and unversioned. It was read from
+//! `devenv-processes/src/manager.rs` at v2.4.0: newline-delimited JSON, requests tagged
+//! by `command`, responses tagged by `status`, attach events tagged by `event`.
+//! Keep the parsed surface small (name, phase, restart_count, ports) and tolerate
+//! unknown phases and fields so a devenv upgrade degrades instead of breaking.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+
+pub const SUPPORTED_DEVENV: &str = "2.4";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortBinding {
+    pub name: String,
+    pub port: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    NotStarted,
+    Stopped,
+    Waiting,
+    Starting,
+    Ready,
+    Stopping,
+    Exited,
+    GaveUp,
+    #[serde(other)]
+    Unknown,
+}
+
+impl Phase {
+    pub fn label(self) -> &'static str {
+        match self {
+            Phase::NotStarted => "not_started",
+            Phase::Stopped => "stopped",
+            Phase::Waiting => "waiting",
+            Phase::Starting => "starting",
+            Phase::Ready => "ready",
+            Phase::Stopping => "stopping",
+            Phase::Exited => "exited",
+            Phase::GaveUp => "gave_up",
+            Phase::Unknown => "unknown",
+        }
+    }
+
+    /// Only `gave_up` is a known failure. `exited` covers one-shot jobs that finished
+    /// cleanly too; the socket doesn't carry the exit code, so it is shown as a warning.
+    pub fn is_failed(self) -> bool {
+        matches!(self, Phase::GaveUp)
+    }
+
+    /// Phases a process should pass through quickly; a long stay here is worth flagging.
+    pub fn is_transient(self) -> bool {
+        matches!(self, Phase::Waiting | Phase::Starting | Phase::Stopping)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessInfo {
+    pub name: String,
+    pub phase: Phase,
+    #[serde(default)]
+    pub restart_count: usize,
+    #[serde(default)]
+    pub ports: Vec<PortBinding>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum Response {
+    Error {
+        message: String,
+    },
+    ProcessList {
+        processes: Vec<ProcessInfo>,
+    },
+    Ok,
+    /// Reply to `wait`: every process has settled (which includes gave_up and exited).
+    Ready,
+    ProcessLogs {
+        #[serde(default)]
+        stdout: String,
+        #[serde(default)]
+        stderr: String,
+    },
+    Start {
+        outcome: StartOutcome,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct StartOutcome {
+    #[serde(default)]
+    scheduled: Vec<String>,
+    #[serde(default)]
+    skipped: Vec<String>,
+    #[serde(default)]
+    unknown: Vec<String>,
+    #[serde(default)]
+    failed: Vec<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogStream {
+    Stdout,
+    Stderr,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum AttachEvent {
+    Snapshot {
+        processes: Vec<ProcessInfo>,
+    },
+    Status {
+        info: ProcessInfo,
+    },
+    Log {
+        name: String,
+        stream: LogStream,
+        line: String,
+    },
+    #[serde(other)]
+    Other,
+}
+
+fn connect(socket: &Path, timeout: Duration) -> Result<UnixStream> {
+    let stream =
+        UnixStream::connect(socket).with_context(|| format!("connect {}", socket.display()))?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
+    Ok(stream)
+}
+
+/// Longest single reply line accepted from a manager.
+const MAX_REPLY: u64 = 4 << 20;
+
+/// Send one request and read one reply line, bounded in time and size.
+fn request(socket: &Path, body: &serde_json::Value, timeout: Duration) -> Result<String> {
+    let mut stream = connect(socket, timeout)?;
+    stream.write_all(format!("{body}\n").as_bytes())?;
+    let mut line = String::new();
+    if let Err(e) = BufReader::new(stream.take(MAX_REPLY)).read_line(&mut line) {
+        if matches!(
+            e.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ) {
+            bail!("no answer within {:.1}s", timeout.as_secs_f32());
+        }
+        return Err(e.into());
+    }
+    if line.trim().is_empty() {
+        bail!("no answer from {}", socket.display());
+    }
+    Ok(line)
+}
+
+/// Ask a manager for its process list. Read-only.
+pub fn list(socket: &Path) -> Result<Vec<ProcessInfo>> {
+    let line = request(
+        socket,
+        &serde_json::json!({"command": "list"}),
+        Duration::from_millis(1500),
+    )?;
+    parse_list(&line)
+}
+
+/// The last `lines` lines of a process's stdout and stderr, as the manager keeps them.
+pub fn logs(socket: &Path, name: &str, lines: usize) -> Result<(String, String)> {
+    let line = request(
+        socket,
+        &serde_json::json!({"command": "logs", "name": name, "lines": lines}),
+        Duration::from_secs(5),
+    )?;
+    match serde_json::from_str::<Response>(&line).context("parse logs reply")? {
+        Response::ProcessLogs { stdout, stderr } => Ok((stdout, stderr)),
+        Response::Error { message } => bail!("{message}"),
+        _ => bail!("unexpected reply to logs"),
+    }
+}
+
+/// Block until every process has settled, up to `deadline`. "Settled" includes
+/// gave_up, exited and stopped, so check the process list afterwards.
+pub fn wait(socket: &Path, deadline: Duration) -> Result<()> {
+    let line = request(socket, &serde_json::json!({"command": "wait"}), deadline)?;
+    parse_control(&line).map(|_| ())
+}
+
+/// Stop, restart or start processes through the manager that owns `socket`. Talking to
+/// the socket (rather than running `devenv processes ...` in the folder) guarantees the
+/// action reaches the exact manager on screen, even when profiles share a folder.
+pub fn control(socket: &Path, command: &str, names: &[String]) -> Result<String> {
+    let body = match command {
+        "start" => serde_json::json!({"command": "start", "names": names}),
+        _ => serde_json::json!({"command": command, "name": names.first()}),
+    };
+    let line = request(socket, &body, Duration::from_secs(10))?;
+    parse_control(&line)
+}
+
+pub fn parse_control(line: &str) -> Result<String> {
+    match serde_json::from_str::<Response>(line).context("parse reply")? {
+        Response::Ok | Response::Ready => Ok(String::new()),
+        Response::Error { message } => bail!("{message}"),
+        Response::Start { outcome } => {
+            let mut parts = Vec::new();
+            if !outcome.scheduled.is_empty() {
+                parts.push(format!("started {}", outcome.scheduled.join(", ")));
+            }
+            if !outcome.skipped.is_empty() {
+                parts.push(format!("already running {}", outcome.skipped.join(", ")));
+            }
+            if !outcome.unknown.is_empty() {
+                parts.push(format!("unknown {}", outcome.unknown.join(", ")));
+            }
+            if !outcome.failed.is_empty() {
+                bail!("start failed: {}", serde_json::to_string(&outcome.failed)?);
+            }
+            Ok(parts.join("; "))
+        }
+        _ => bail!("unexpected reply"),
+    }
+}
+
+pub fn parse_list(line: &str) -> Result<Vec<ProcessInfo>> {
+    match serde_json::from_str::<Response>(line).context("parse list response")? {
+        Response::ProcessList { processes } => Ok(processes),
+        Response::Error { message } => bail!("manager error: {message}"),
+        _ => bail!("unexpected response to list"),
+    }
+}
+
+/// Open a live attach stream: a snapshot, then status changes and log lines. Read-only.
+pub fn attach(socket: &Path) -> Result<impl Iterator<Item = Result<AttachEvent>>> {
+    let mut stream = connect(socket, Duration::from_millis(1500))?;
+    stream.write_all(b"{\"command\":\"attach\"}\n")?;
+    // The stream stays open for as long as the manager runs; block on reads.
+    stream.set_read_timeout(None)?;
+    Ok(BufReader::new(stream).lines().map(|line| {
+        let line = line?;
+        serde_json::from_str::<AttachEvent>(&line).context("parse attach event")
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_a_real_list_response() {
+        let line = r#"{"status":"process_list","processes":[{"name":"server","phase":"ready","restart_count":0,"ports":[{"name":"http","port":5000}]},{"name":"worker","phase":"gave_up","restart_count":5,"ports":[]}]}"#;
+        let procs = parse_list(line).unwrap();
+        assert_eq!(procs.len(), 2);
+        assert_eq!(procs[0].ports[0].port, 5000);
+        assert_eq!(procs[1].phase, Phase::GaveUp);
+        assert!(procs[1].phase.is_failed());
+        assert!(!Phase::Exited.is_failed());
+    }
+
+    #[test]
+    fn parses_control_replies() {
+        // Shapes captured from devenv 2.4's socket.
+        assert_eq!(parse_control(r#"{"status":"ok"}"#).unwrap(), "");
+        let start = r#"{"status":"start","outcome":{"scheduled":["web"],"skipped":[],"unknown":["nosuch"],"failed":[]}}"#;
+        assert_eq!(parse_control(start).unwrap(), "started web; unknown nosuch");
+        let err = r#"{"status":"error","message":"failed to stop process 'nosuch': Process nosuch not found"}"#;
+        assert!(
+            parse_control(err)
+                .unwrap_err()
+                .to_string()
+                .contains("not found")
+        );
+    }
+
+    #[test]
+    fn unknown_phase_degrades() {
+        let line = r#"{"status":"process_list","processes":[{"name":"x","phase":"hibernating"}]}"#;
+        let procs = parse_list(line).unwrap();
+        assert_eq!(procs[0].phase, Phase::Unknown);
+    }
+
+    #[test]
+    fn error_response_is_an_error() {
+        assert!(parse_list(r#"{"status":"error","message":"nope"}"#).is_err());
+    }
+
+    #[test]
+    fn parses_attach_events() {
+        let log = r#"{"event":"log","name":"admin","stream":"stdout","line":"ready"}"#;
+        match serde_json::from_str::<AttachEvent>(log).unwrap() {
+            AttachEvent::Log { name, stream, line } => {
+                assert_eq!(
+                    (name.as_str(), stream, line.as_str()),
+                    ("admin", LogStream::Stdout, "ready")
+                );
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        let snap = r#"{"event":"snapshot","processes":[]}"#;
+        assert!(matches!(
+            serde_json::from_str::<AttachEvent>(snap).unwrap(),
+            AttachEvent::Snapshot { .. }
+        ));
+    }
+}

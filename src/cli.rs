@@ -1,0 +1,913 @@
+//! Non-interactive commands, for scripts and agents as much as people.
+//!
+//! Naming follows Docker: `ls` lists stacks, `ps` lists processes, `logs`, `start`,
+//! `stop`, `restart`, `wait`, `attach`, `up`, `down`. A process is named by itself
+//! (`server`) and its stack is found from, in order: `--stack`, the stack whose folder
+//! holds the current directory, or the only running stack with a process of that name.
+//! Every listing has `--json`. Commands exit non-zero when they fail.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+
+use crate::actions::{self, Action, Target};
+use crate::discovery::{self, Stack};
+use crate::protocol::{self, AttachEvent, LogStream, Phase};
+
+/// Find a stack by id (`shop-login/api`), name, folder path, or a unique part of
+/// its id. Errors list the candidates.
+pub fn find_stack<'a>(stacks: &'a [Stack], query: &str) -> Result<&'a Stack> {
+    if let Some(s) = stacks.iter().find(|s| s.id() == query) {
+        return Ok(s);
+    }
+    let by_name: Vec<&Stack> = stacks.iter().filter(|s| s.name() == query).collect();
+    if by_name.len() == 1 {
+        return Ok(by_name[0]);
+    }
+    let path = std::fs::canonicalize(query).ok();
+    if let Some(p) = &path
+        && let Some(s) = stacks.iter().find(|s| &s.root == p || &s.key() == p)
+    {
+        return Ok(s);
+    }
+    let partial: Vec<&Stack> = if by_name.len() > 1 {
+        by_name
+    } else {
+        stacks.iter().filter(|s| s.id().contains(query)).collect()
+    };
+    match partial.as_slice() {
+        [one] => Ok(one),
+        [] if stacks.is_empty() => bail!("no stack matches {query:?}: no stacks are running"),
+        [] => bail!(
+            "no stack matches {query:?}. Stacks: {}",
+            ids(stacks.iter()).join(", ")
+        ),
+        many => bail!(
+            "{query:?} matches several stacks: {}",
+            ids(many.iter().copied()).join(", ")
+        ),
+    }
+}
+
+fn ids<'a>(stacks: impl Iterator<Item = &'a Stack>) -> Vec<String> {
+    stacks.map(Stack::id).collect()
+}
+
+/// The stack whose project folder holds `dir`, preferring the deepest match.
+pub fn stack_at<'a>(stacks: &'a [Stack], dir: &Path) -> Option<&'a Stack> {
+    stacks
+        .iter()
+        .filter(|s| !s.orphan && dir.starts_with(&s.root))
+        .max_by_key(|s| s.root.components().count())
+}
+
+/// Resolve the stack a command acts on. With a process name, a unique owner among
+/// running stacks is enough; without one, `--stack` or the current folder is required.
+pub fn resolve<'a>(
+    stacks: &'a [Stack],
+    stack: Option<&str>,
+    process: Option<&str>,
+) -> Result<&'a Stack> {
+    if let Some(q) = stack {
+        return find_stack(stacks, q);
+    }
+    let cwd = std::env::current_dir().ok();
+    if let Some(s) = cwd.as_deref().and_then(|d| stack_at(stacks, d)) {
+        return Ok(s);
+    }
+    let Some(name) = process else {
+        bail!(
+            "no stack here; pass --stack. Stacks: {}",
+            ids(stacks.iter().filter(|s| s.live)).join(", ")
+        );
+    };
+    let owners: Vec<&Stack> = stacks
+        .iter()
+        .filter(|s| s.live && s.processes.iter().any(|p| p.name == name))
+        .collect();
+    match owners.as_slice() {
+        [one] => Ok(one),
+        [] => bail!("no running stack has a process named {name:?}"),
+        many => bail!(
+            "{name:?} runs in several stacks ({}); pass --stack",
+            ids(many.iter().copied()).join(", ")
+        ),
+    }
+}
+
+fn live_stacks(all: bool) -> Vec<Stack> {
+    let mut stacks = discovery::discover();
+    if !all {
+        stacks.retain(|s| !s.dormant);
+    }
+    stacks
+}
+
+fn state_label(s: &Stack) -> String {
+    if s.unresponsive {
+        "hung".into()
+    } else if s.orphan {
+        "folder gone".into()
+    } else if s.live {
+        let (ready, total) = s.ready_count();
+        format!("{ready}/{total} ready")
+    } else {
+        "stopped".into()
+    }
+}
+
+fn stack_json(s: &Stack) -> serde_json::Value {
+    serde_json::json!({
+        "id": s.id(),
+        "name": s.name(),
+        "state": state_label(s),
+        "root": s.root,
+        "worktree": s.worktree,
+        "branch": s.branch,
+        "pinned": s.pinned,
+        "live": s.live,
+        "unresponsive": s.unresponsive,
+        "orphan": s.orphan,
+        "dormant": s.dormant,
+        "profile": s.profile,
+        "pid": s.pid,
+        "runtime": s.runtime,
+        "error": s.error,
+        "processes": s.processes,
+    })
+}
+
+/// `devdeck ls`: one line per stack.
+pub fn ls(all: bool, json: bool) -> Result<()> {
+    let stacks = live_stacks(all);
+    if json {
+        let out: Vec<_> = stacks.iter().map(stack_json).collect();
+        println!("{}", serde_json::to_string_pretty(&out)?);
+        return Ok(());
+    }
+    let w = stacks
+        .iter()
+        .map(|s| s.id().len())
+        .max()
+        .unwrap_or(5)
+        .max(5);
+    println!("{:<w$}  {:<12}  {:<28}  PATH", "STACK", "STATE", "BRANCH");
+    for s in &stacks {
+        println!(
+            "{:<w$}  {:<12}  {:<28}  {}",
+            s.id(),
+            state_label(s),
+            s.branch.as_deref().unwrap_or("-"),
+            s.root.display()
+        );
+        if let Some(e) = &s.error {
+            println!("{:<w$}  ! {e}", "");
+        }
+    }
+    Ok(())
+}
+
+/// `devdeck ps`: one line per process, across stacks or for one.
+pub fn ps(stack: Option<&str>, json: bool) -> Result<()> {
+    let stacks = live_stacks(false);
+    let chosen: Vec<&Stack> = match stack {
+        Some(q) => vec![find_stack(&stacks, q)?],
+        None => stacks.iter().filter(|s| s.live).collect(),
+    };
+    if json {
+        let out: Vec<_> = chosen
+            .iter()
+            .flat_map(|s| {
+                s.processes.iter().map(move |p| {
+                    serde_json::json!({
+                        "stack": s.id(),
+                        "name": p.name,
+                        "phase": p.phase,
+                        "restart_count": p.restart_count,
+                        "ports": p.ports,
+                    })
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&out)?);
+        return Ok(());
+    }
+    let w = chosen
+        .iter()
+        .map(|s| s.id().len())
+        .max()
+        .unwrap_or(5)
+        .max(5);
+    println!(
+        "{:<w$}  {:<20}  {:<12}  {:>8}  PORTS",
+        "STACK", "PROCESS", "PHASE", "RESTARTS"
+    );
+    for s in chosen {
+        if s.unresponsive {
+            println!(
+                "{:<w$}  (hung: {})",
+                s.id(),
+                s.error.as_deref().unwrap_or("")
+            );
+        }
+        for p in &s.processes {
+            let ports: Vec<String> = p
+                .ports
+                .iter()
+                .map(|b| format!("{}:{}", b.name, b.port))
+                .collect();
+            println!(
+                "{:<w$}  {:<20}  {:<12}  {:>8}  {}",
+                s.id(),
+                p.name,
+                p.phase.label(),
+                p.restart_count,
+                ports.join(" ")
+            );
+        }
+    }
+    Ok(())
+}
+
+fn require_process(s: &Stack, name: &str) -> Result<()> {
+    if s.processes.iter().any(|p| p.name == name) {
+        return Ok(());
+    }
+    let names: Vec<&str> = s.processes.iter().map(|p| p.name.as_str()).collect();
+    bail!(
+        "{} has no process {name:?}. Processes: {}",
+        s.id(),
+        names.join(", ")
+    )
+}
+
+fn socket_of(s: &Stack) -> Result<PathBuf> {
+    if !s.reachable() {
+        bail!(
+            "{} is {}",
+            s.id(),
+            if s.live { "not answering" } else { "stopped" }
+        );
+    }
+    s.socket().context("stack has no socket")
+}
+
+/// Which log streams to show.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Streams {
+    Both,
+    Stdout,
+    Stderr,
+}
+
+impl Streams {
+    fn admits(self, s: LogStream) -> bool {
+        matches!(
+            (self, s),
+            (Streams::Both, _)
+                | (Streams::Stdout, LogStream::Stdout)
+                | (Streams::Stderr, LogStream::Stderr)
+        )
+    }
+}
+
+/// What `devdeck logs` shows.
+pub struct LogQuery {
+    /// Processes to read; empty means every process in the stack.
+    pub processes: Vec<String>,
+    pub tail: usize,
+    pub follow: bool,
+    pub streams: Streams,
+    /// Regular expression a line must match (after colour codes are removed).
+    pub grep: Option<String>,
+    pub ignore_case: bool,
+    /// Show lines that don't match instead.
+    pub invert: bool,
+    /// Lines of context around each match.
+    pub context: usize,
+    pub json: bool,
+}
+
+struct Line<'a> {
+    process: &'a str,
+    stream: LogStream,
+    text: String,
+}
+
+/// Keep matching lines plus `context` lines either side, per process and stream, with
+/// `--` between separate groups as grep does. Returns the lines to print, `None` for a
+/// group break.
+fn select<'a>(
+    lines: Vec<Line<'a>>,
+    re: Option<&regex::Regex>,
+    invert: bool,
+    context: usize,
+) -> Vec<Option<Line<'a>>> {
+    let Some(re) = re else {
+        return lines.into_iter().map(Some).collect();
+    };
+    let hit: Vec<bool> = lines
+        .iter()
+        .map(|l| re.is_match(&crate::ui::strip_ansi(&l.text)) != invert)
+        .collect();
+    let mut keep = vec![false; lines.len()];
+    for (i, h) in hit.iter().enumerate() {
+        if *h {
+            let lo = i.saturating_sub(context);
+            let hi = (i + context).min(lines.len() - 1);
+            // Context stays within one process and stream.
+            for (j, k) in keep.iter_mut().enumerate().take(hi + 1).skip(lo) {
+                if lines[j].process == lines[i].process && lines[j].stream == lines[i].stream {
+                    *k = true;
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut last: Option<usize> = None;
+    for (i, l) in lines.into_iter().enumerate() {
+        if !keep[i] {
+            continue;
+        }
+        if context > 0 && last.is_some_and(|p| p + 1 != i) {
+            out.push(None);
+        }
+        last = Some(i);
+        out.push(Some(l));
+    }
+    out
+}
+
+/// `devdeck logs`: recent lines, optionally filtered, then (with `follow`) new ones.
+/// Exits 1 when a filter matched nothing, so scripts can test for a line.
+pub fn logs(stack: Option<&str>, q: LogQuery) -> Result<()> {
+    let stacks = live_stacks(false);
+    let s = resolve(&stacks, stack, q.processes.first().map(String::as_str))?;
+    for p in &q.processes {
+        require_process(s, p)?;
+    }
+    let socket = socket_of(s)?;
+    let names: Vec<String> = if q.processes.is_empty() {
+        s.processes.iter().map(|p| p.name.clone()).collect()
+    } else {
+        q.processes.clone()
+    };
+    let re = q
+        .grep
+        .as_deref()
+        .map(|g| {
+            regex::RegexBuilder::new(g)
+                .case_insensitive(q.ignore_case)
+                .build()
+        })
+        .transpose()
+        .context("bad --grep pattern")?;
+    let prefix = names.len() > 1;
+    let width = names.iter().map(String::len).max().unwrap_or(0);
+    let id = s.id();
+
+    let colour = {
+        use std::io::IsTerminal;
+        std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
+    };
+    let mut stdout = std::io::stdout().lock();
+    let mut emit = |l: &Line| -> Result<()> {
+        if q.json {
+            let v = serde_json::json!({
+                "stack": id, "process": l.process, "stream": if l.stream == LogStream::Stderr { "stderr" } else { "stdout" }, "line": l.text,
+            });
+            writeln!(stdout, "{v}")?;
+            return Ok(());
+        }
+        let text = if prefix && colour {
+            // A colour per process, as docker compose does.
+            let c = 31 + names.iter().position(|n| n == l.process).unwrap_or(0) % 6;
+            format!("\x1b[{c}m{:<width$} |\x1b[0m {}", l.process, l.text)
+        } else if prefix {
+            format!("{:<width$} | {}", l.process, l.text)
+        } else {
+            l.text.clone()
+        };
+        // Both streams go to stdout, as with `docker compose logs`, so pipes see every
+        // line; `--stderr` / `--stdout` or `--json` tell them apart.
+        writeln!(stdout, "{text}")?;
+        Ok(())
+    };
+
+    // The manager keeps stdout and stderr apart, so the backlog prints stdout then
+    // stderr for each process; followed lines arrive in order.
+    let mut backlog = Vec::new();
+    for name in &names {
+        let (out, err) = protocol::logs(&socket, name, q.tail)?;
+        // The manager tails each stream separately; keep `tail` lines per process.
+        let mut lines: Vec<Line> = Vec::new();
+        for (stream, text) in [(LogStream::Stdout, out), (LogStream::Stderr, err)] {
+            if q.streams.admits(stream) {
+                lines.extend(text.lines().map(|t| Line {
+                    process: name,
+                    stream,
+                    text: t.to_string(),
+                }));
+            }
+        }
+        let skip = lines.len().saturating_sub(q.tail);
+        backlog.extend(lines.into_iter().skip(skip));
+    }
+    let selected = select(backlog, re.as_ref(), q.invert, q.context);
+    let matched = selected.iter().any(Option::is_some);
+    for l in &selected {
+        match l {
+            Some(l) => emit(l)?,
+            None if !q.json => writeln!(std::io::stdout(), "--")?,
+            None => {}
+        }
+    }
+    if !q.follow {
+        if re.is_some() && !matched {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    // attach replays a short backlog first; skip it, since the tail above covers it.
+    let mut live = false;
+    for ev in protocol::attach(&socket)? {
+        match ev? {
+            AttachEvent::Snapshot { .. } => live = true,
+            AttachEvent::Log { name, stream, line } if live && q.streams.admits(stream) => {
+                let Some(process) = names.iter().find(|n| **n == name) else {
+                    continue;
+                };
+                let hit = re
+                    .as_ref()
+                    .is_none_or(|r| r.is_match(&crate::ui::strip_ansi(&line)) != q.invert);
+                if hit {
+                    emit(&Line {
+                        process,
+                        stream,
+                        text: line,
+                    })?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// `devdeck start|stop|restart PROCESS...`: through the stack's socket.
+pub fn control(
+    stack: Option<&str>,
+    make: fn(String) -> Action,
+    names: &[String],
+    all: bool,
+) -> Result<()> {
+    let stacks = live_stacks(false);
+    let s = resolve(&stacks, stack, names.first().map(String::as_str))?;
+    for n in names {
+        require_process(s, n)?;
+    }
+    let every: Vec<String>;
+    let names = if all {
+        every = s.processes.iter().map(|p| p.name.clone()).collect();
+        &every
+    } else {
+        names
+    };
+    socket_of(s)?;
+    let target = Target::of(s);
+    let mut failed = false;
+    for n in names {
+        let action = make(n.clone());
+        match actions::run(&target, &action) {
+            Ok(out) if out.is_empty() => println!("{}: {}", s.id(), action.describe()),
+            Ok(out) => println!("{}: {} ({out})", s.id(), action.describe()),
+            Err(e) => {
+                eprintln!("{}: {} failed: {e}", s.id(), action.describe());
+                failed = true;
+            }
+        }
+    }
+    if failed {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// `devdeck wait`: block until the stack settles. Exits 1 if anything gave up.
+pub fn wait(stack: Option<&str>, timeout: u64, json: bool) -> Result<()> {
+    let stacks = live_stacks(false);
+    let s = resolve(&stacks, stack, None)?;
+    if !wait_on(s, timeout, json)? {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// Wait for one stack and print how it ended up. Returns false if anything gave up.
+fn wait_on(s: &Stack, timeout: u64, json: bool) -> Result<bool> {
+    let socket = socket_of(s)?;
+    protocol::wait(&socket, Duration::from_secs(timeout))
+        .with_context(|| format!("{} didn't settle within {timeout}s", s.id()))?;
+    let procs = protocol::list(&socket)?;
+    let failed: Vec<&str> = procs
+        .iter()
+        .filter(|p| p.phase == Phase::GaveUp)
+        .map(|p| p.name.as_str())
+        .collect();
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "stack": s.id(),
+                "processes": procs,
+                "gave_up": failed,
+            }))?
+        );
+    } else {
+        for p in &procs {
+            println!("{}  {:<20}  {}", s.id(), p.name, p.phase.label());
+        }
+    }
+    if !failed.is_empty() && !json {
+        eprintln!("{}: gave up: {}", s.id(), failed.join(", "));
+    }
+    Ok(failed.is_empty())
+}
+
+/// After `up`, the stack's manager takes a moment to open its socket: find the stack
+/// for `root` once it answers, within `timeout`.
+fn await_stack(root: &Path, timeout: Duration) -> Result<Stack> {
+    let until = std::time::Instant::now() + timeout;
+    loop {
+        if let Some(s) = discovery::discover()
+            .into_iter()
+            .find(|s| s.root == root && s.reachable())
+        {
+            return Ok(s);
+        }
+        if std::time::Instant::now() > until {
+            bail!("{} started but its manager isn't answering", root.display());
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+/// `up`/`down` for each named stack in turn (or the current folder's); one failing
+/// doesn't stop the rest, but the command exits 1. With `wait` (up only), then block
+/// until each started stack settles, as `devdeck wait` does.
+pub fn lifecycle_many(
+    mut stacks: Vec<String>,
+    flag: Option<String>,
+    action: Action,
+    wait: Option<u64>,
+) -> Result<()> {
+    stacks.extend(flag);
+    let queries: Vec<Option<&str>> = if stacks.is_empty() {
+        vec![None]
+    } else {
+        stacks.iter().map(|s| Some(s.as_str())).collect()
+    };
+    let mut failed = false;
+    let mut started = Vec::new();
+    for q in &queries {
+        match lifecycle(*q, action.clone()) {
+            Ok(root) => started.push(root),
+            Err(e) if queries.len() == 1 => return Err(e),
+            Err(e) => {
+                eprintln!("{}: {e:#}", q.unwrap_or("."));
+                failed = true;
+            }
+        }
+    }
+    if let Some(timeout) = wait {
+        for root in &started {
+            let ok = await_stack(root, Duration::from_secs(30))
+                .and_then(|s| wait_on(&s, timeout, false));
+            match ok {
+                Ok(true) => {}
+                Ok(false) => failed = true,
+                Err(e) => {
+                    eprintln!("{e:#}");
+                    failed = true;
+                }
+            }
+        }
+    }
+    if failed {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// `devdeck up` / `devdeck down` for one stack: the devenv CLI in the stack's folder.
+/// These need an explicit stack (or the current folder); a process name never picks
+/// one. Returns the stack's folder.
+pub fn lifecycle(stack: Option<&str>, action: Action) -> Result<PathBuf> {
+    let stacks = discovery::discover();
+    // `up` also takes any devenv folder, running stack or not: the named path, or the
+    // current folder when it holds a devenv.nix.
+    if action == Action::Up {
+        let dir = match stack {
+            Some(q) => std::fs::canonicalize(q).ok(),
+            None => std::env::current_dir().ok(),
+        };
+        if let Some(dir) = dir.filter(|d| d.join("devenv.nix").is_file())
+            && !stacks.iter().any(|s| s.root == dir && s.live)
+        {
+            let target = Target {
+                root: dir.clone(),
+                socket: None,
+            };
+            let out = actions::run(&target, &action)?;
+            println!("{}: {} {out}", dir.display(), action.describe());
+            return Ok(dir);
+        }
+    }
+    let s = resolve(&stacks, stack, None)?;
+    if action == Action::Down && !s.live {
+        bail!("{} isn't running", s.id());
+    }
+    if action == Action::Up && s.live {
+        bail!("{} is already running", s.id());
+    }
+    let out = actions::run(&Target::of(s), &action)?;
+    println!(
+        "{}: {}{}",
+        s.id(),
+        action.describe(),
+        if out.is_empty() {
+            String::new()
+        } else {
+            format!(" ({out})")
+        }
+    );
+    Ok(s.root.clone())
+}
+
+/// `devdeck port`: a process's port, by name or the preferred one (config `open_ports`).
+pub fn port(stack: Option<&str>, process: &str, name: Option<&str>, json: bool) -> Result<()> {
+    let stacks = live_stacks(false);
+    let s = resolve(&stacks, stack, Some(process))?;
+    require_process(s, process)?;
+    let p = s
+        .processes
+        .iter()
+        .find(|p| p.name == process)
+        .expect("checked");
+    if json {
+        println!("{}", serde_json::to_string_pretty(&p.ports)?);
+        return Ok(());
+    }
+    let found = match name {
+        Some(n) => p.ports.iter().find(|b| b.name == n),
+        None => {
+            let prefs = &crate::config::get().open_ports;
+            p.ports.iter().min_by_key(|b| {
+                prefs
+                    .iter()
+                    .position(|n| *n == b.name)
+                    .unwrap_or(usize::MAX)
+            })
+        }
+    };
+    match found {
+        Some(b) => {
+            println!("{}", b.port);
+            Ok(())
+        }
+        None if p.ports.is_empty() => bail!("{process} has no ports"),
+        None => {
+            let names: Vec<&str> = p.ports.iter().map(|b| b.name.as_str()).collect();
+            bail!(
+                "{process} has no port {:?}. Ports: {}",
+                name.unwrap_or(""),
+                names.join(", ")
+            )
+        }
+    }
+}
+
+/// `devdeck events`: phase changes as they happen, from one stack or every running one,
+/// until interrupted. One line each, or one JSON object with `--json`.
+pub fn events(stack: Option<&str>, json: bool) -> Result<()> {
+    let stacks = live_stacks(false);
+    let chosen: Vec<&Stack> = match stack {
+        Some(q) => vec![find_stack(&stacks, q)?],
+        None => stacks.iter().filter(|s| s.reachable()).collect(),
+    };
+    if chosen.is_empty() {
+        bail!("no stacks are running");
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<(String, String, Phase, Option<Phase>, usize)>();
+    for s in chosen {
+        let socket = socket_of(s)?;
+        let id = s.id();
+        let tx = tx.clone();
+        std::thread::spawn(move || -> Result<()> {
+            let mut last: std::collections::HashMap<String, Phase> = Default::default();
+            for ev in protocol::attach(&socket)? {
+                match ev? {
+                    AttachEvent::Snapshot { processes } => {
+                        for p in processes {
+                            last.insert(p.name, p.phase);
+                        }
+                    }
+                    AttachEvent::Status { info } => {
+                        let before = last.insert(info.name.clone(), info.phase);
+                        if before != Some(info.phase) {
+                            let _ = tx.send((
+                                id.clone(),
+                                info.name,
+                                info.phase,
+                                before,
+                                info.restart_count,
+                            ));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        });
+    }
+    drop(tx);
+    let mut out = std::io::stdout().lock();
+    for (stack, process, phase, before, restarts) in rx {
+        let time = now_rfc3339();
+        if json {
+            let v = serde_json::json!({
+                "time": time, "stack": stack, "process": process,
+                "phase": phase, "previous": before, "restart_count": restarts,
+            });
+            writeln!(out, "{v}")?;
+        } else {
+            let from = before
+                .map(|b| format!("{} -> ", b.label()))
+                .unwrap_or_default();
+            writeln!(out, "{time}  {stack}  {process}  {from}{}", phase.label())?;
+        }
+        out.flush()?;
+    }
+    Ok(())
+}
+
+/// The current UTC time as `2026-12-18T23:45:01Z`, without a date library.
+fn now_rfc3339() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs()) as i64;
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem / 60 % 60,
+        rem % 60
+    )
+}
+
+/// The folder to hand to `devenv processes attach` for a stack named on the command line.
+pub fn attach_root(stack: &str) -> Result<PathBuf> {
+    let stacks = live_stacks(false);
+    let s = find_stack(&stacks, stack)?;
+    if s.orphan || !s.reachable() {
+        bail!("can't attach to {}: it is {}", s.id(), state_label(s));
+    }
+    Ok(s.root.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::ProcessInfo;
+
+    fn stack(root: &str, worktree: Option<&str>, procs: &[&str]) -> Stack {
+        Stack {
+            root: root.into(),
+            runtime: Some(format!("/tmp/devenv-{}", root.len()).into()),
+            pid: Some(1),
+            worktree: worktree.map(PathBuf::from),
+            branch: None,
+            pinned: false,
+            live: true,
+            unresponsive: false,
+            orphan: false,
+            dormant: false,
+            profile: None,
+            tag: None,
+            processes: procs
+                .iter()
+                .map(|n| ProcessInfo {
+                    name: n.to_string(),
+                    phase: Phase::Ready,
+                    restart_count: 0,
+                    ports: vec![],
+                })
+                .collect(),
+            error: None,
+        }
+    }
+
+    fn fixture() -> Vec<Stack> {
+        vec![
+            stack(
+                "/w/shop-login/api",
+                Some("/w/shop-login"),
+                &["server", "redis"],
+            ),
+            stack("/w/admin-ui", Some("/w/admin-ui"), &["admin"]),
+            stack("/w/other/api", Some("/w/other"), &["server"]),
+        ]
+    }
+
+    fn lines(texts: &[&str]) -> Vec<Line<'static>> {
+        texts
+            .iter()
+            .map(|t| Line {
+                process: "web",
+                stream: LogStream::Stdout,
+                text: t.to_string(),
+            })
+            .collect()
+    }
+
+    fn shown(out: &[Option<Line>]) -> Vec<String> {
+        out.iter()
+            .map(|l| l.as_ref().map_or("--".into(), |l| l.text.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn grep_with_context_and_breaks() {
+        let re = regex::Regex::new("err").unwrap();
+        let input = lines(&["a", "err 1", "b", "c", "d", "err 2", "e"]);
+        let out = select(input, Some(&re), false, 1);
+        assert_eq!(shown(&out), ["a", "err 1", "b", "--", "d", "err 2", "e"]);
+        let out = select(lines(&["ok", "err", "ok"]), Some(&re), true, 0);
+        assert_eq!(shown(&out), ["ok", "ok"]);
+    }
+
+    #[test]
+    fn grep_ignores_colour_codes() {
+        let re = regex::Regex::new("^ERROR").unwrap();
+        let out = select(lines(&["\x1b[31mERROR\x1b[0m boom"]), Some(&re), false, 0);
+        assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn timestamps_are_rfc3339() {
+        let t = now_rfc3339();
+        assert_eq!(t.len(), 20, "{t}");
+        assert!(t.starts_with("20") && t.ends_with('Z') && t.as_bytes()[10] == b'T');
+    }
+
+    #[test]
+    fn ids_include_the_subfolder() {
+        let s = fixture();
+        assert_eq!(s[0].id(), "shop-login/api");
+        assert_eq!(s[1].id(), "admin-ui");
+    }
+
+    #[test]
+    fn finds_stacks_by_id_name_or_unique_part() {
+        let s = fixture();
+        assert_eq!(
+            find_stack(&s, "shop-login/api").unwrap().id(),
+            "shop-login/api"
+        );
+        assert_eq!(find_stack(&s, "admin-ui").unwrap().id(), "admin-ui");
+        assert_eq!(find_stack(&s, "admin").unwrap().id(), "admin-ui");
+        let err = find_stack(&s, "api").unwrap_err().to_string();
+        assert!(err.contains("several"), "{err}");
+        assert!(find_stack(&s, "nope").is_err());
+    }
+
+    #[test]
+    fn a_process_name_picks_its_only_stack() {
+        let s = fixture();
+        // Tests run from the repo folder, which is no stack's folder.
+        assert_eq!(resolve(&s, None, Some("admin")).unwrap().id(), "admin-ui");
+        let err = resolve(&s, None, Some("server")).unwrap_err().to_string();
+        assert!(err.contains("--stack"), "{err}");
+        assert!(resolve(&s, None, None).is_err(), "no stack without a hint");
+    }
+
+    #[test]
+    fn current_folder_picks_the_deepest_stack() {
+        let s = fixture();
+        let found = stack_at(&s, Path::new("/w/shop-login/api/app")).unwrap();
+        assert_eq!(found.id(), "shop-login/api");
+        assert!(stack_at(&s, Path::new("/elsewhere")).is_none());
+    }
+}

@@ -1,0 +1,244 @@
+# devdeck
+
+One terminal view across every running [devenv](https://devenv.sh) stack on a machine:
+the shared stack (for example `devenvs/common`) plus one per worktree. It shows each
+stack's processes, phase, ports and live logs, and restarts, stops and starts processes.
+It is a view over devenv, with no daemon or state of its own; a config file is optional.
+
+## Install
+
+With Nix, run it once or install it from the flake:
+
+```sh
+nix run github:tmcinerney/devdeck
+nix profile install github:tmcinerney/devdeck
+```
+
+With Home Manager, add the flake as an input and import its module:
+
+```nix
+# flake.nix inputs
+devdeck = { url = "github:tmcinerney/devdeck"; inputs.nixpkgs.follows = "nixpkgs"; };
+
+# home.nix
+imports = [ inputs.devdeck.homeManagerModules.default ];
+programs.devdeck = {
+  enable = true;
+  skillDirs = [ ".claude/skills" ];   # agent skill, see "For AI agents"
+  settings = {                        # optional; written to ~/.config/devdeck/config.toml
+    pins = [ "~/code/devenvs/common" ];
+    http.path = "/health";
+  };
+};
+```
+
+Every key in `settings` is a typed option, so a typo or a wrong type fails the build,
+and the generated file is checked with `devdeck config --check`. Leave `settings` empty
+to keep editing the file by hand. `programs.devdeck.package` swaps in another build, such
+as a signed one.
+
+Shell completions for bash, zsh and fish are generated from the same definitions as the
+command line, so they never go stale; the Nix package installs them. Otherwise:
+`devdeck completions fish > ~/.config/fish/completions/devdeck.fish`.
+
+From source: `cargo install --path .` (or `devenv shell -- cargo build --release`).
+Then run `devdeck` for the dashboard.
+
+## Commands
+
+The command line follows Docker Compose (a stack is a project, a process a service), so it works for scripts and agents as well as
+people. Every listing takes `--json`, and a failed action exits non-zero.
+
+| Command | Does |
+|---|---|
+| `devdeck` / `devdeck ui` | The dashboard |
+| `devdeck ls [-a]` | Stacks and their state; `-a` adds stopped worktrees |
+| `devdeck ps [-s STACK]` | Processes with phase, restarts and ports |
+| `devdeck logs [PROCESS...] [-n 100] [-f] [-g REGEX] [-i] [-v] [-C N] [--json]` | Recent output, filtered; `-f` follows. No process means the whole stack |
+| `devdeck start\|stop\|restart PROCESS...\|-a` | Control processes, or `-a` for every process in the stack; `stop` leaves the stack's manager running |
+| `devdeck wait [-s STACK] [--timeout 120]` | Block until the stack settles; exit 1 if anything gave up |
+| `devdeck attach [STACK]` | Hand off to `devenv processes attach`; with no stack, choose one |
+| `devdeck up [STACK\|PATH...] [--wait]` / `devdeck down [STACK...]` | Start or shut down whole stacks, several at once; `--wait` blocks until they settle |
+| `devdeck port PROCESS [NAME]` | Print a process's port (`devdeck port server` → `5000`) |
+| `devdeck events [--json]` | Stream phase changes (`server starting -> ready`) from every running stack |
+| `devdeck completions bash\|zsh\|fish` | Print a completion script (the Nix package installs all three) |
+| `devdeck config [--init\|--path\|--check [FILE]] [--json]` | Settings in effect and where each came from; `--check` exits 1 on a bad file |
+
+Every flag has a long name; the short ones are `-a` `--all`, `-s` `--stack`, `-n`
+`--tail`, `-f` `--follow`, `-g` `--grep`, `-i` `--ignore-case`, `-v` `--invert`, `-C`
+`--context`. `devdeck COMMAND --help` explains each.
+
+**Which stack?** A stack's id is its worktree name plus its subfolder, as `ls` prints
+it: `common`, `admin-ui`, `shop-login/api`. Two checkouts that would share an
+id get their branch added: `shop/api:main`. `-s` takes that id, the name, the
+folder, or any unique part (`-s login`). Without `-s`, process commands use the stack
+whose folder you're in, then the only running stack with a process of that name, and
+stop with the choices when it's ambiguous. `up` and `down` never guess from a process
+name.
+
+```sh
+devdeck logs server --tail 50                   # the only stack with "server"
+devdeck restart worker --stack login
+devdeck restart --all --stack login         # every process in the stack
+devdeck wait --stack shop-login/api && curl localhost:5000/health
+devdeck ps --json | jq '.[] | select(.phase == "gave_up")'
+devdeck logs --stack login --grep 'error|traceback' --ignore-case --context 3
+devdeck logs server --grep 'Booting worker' --follow   # wait for a line
+devdeck ls --all                                # include stopped worktrees
+devdeck up shop/api:main --wait             # start one and block until ready
+curl "localhost:$(devdeck port server)/health"
+devdeck events --json | jq 'select(.phase == "gave_up")'
+```
+
+**Log search** is grep-like: `-g` takes a regular expression, matched with colour codes
+removed; `-i`, `-v` and `-C` work as in grep, and a search that matches nothing exits 1.
+`--json` prints one object per line (`stack`, `process`, `stream`, `line`). Both streams
+print to stdout, as with `docker compose logs`; `--stdout` and `--stderr` pick one.
+devenv keeps a process's stdout and stderr apart and without timestamps, so the backlog
+shows each stream in turn; followed lines arrive in order. `--tail N` keeps the last N
+lines of each process. In the dashboard, `/` filters the visible log by plain text.
+
+Health comes from the phase, not the log: many servers (Postgres among them) write
+everything to stderr, including old `FATAL` lines, so the dashboard colours error-looking
+stderr lines but never marks a `ready` process as failing because of them.
+
+
+It runs anywhere a terminal does: Ghostty, a narrow split, tmux, or `ssh host devdeck`.
+Below 100 columns the stacks become a tab strip.
+
+## For AI agents
+
+`devdeck skill` prints a SKILL.md: when to use devdeck, a short workflow, safety rules,
+and a reference of every command and flag. The reference is generated from the same
+definitions that parse the command line, and a test fails if any command or flag lacks
+help text, so it can't drift from the binary.
+
+`devdeck skill --install ~/.claude/skills` writes a small `devdeck/SKILL.md` with the
+trigger description and one instruction: run `devdeck skill`. The installed file never
+needs updating; what the agent reads always comes from the installed devdeck.
+
+## Keys
+
+Vim motions and arrow keys both work, and so does the mouse.
+
+| Key | Action |
+| --- | --- |
+| `j` `k` (`↓` `↑`) | Move up and down in the focused pane |
+| `h` `l` (`←` `→`, `Tab`) | Previous / next pane: stacks, processes, logs |
+| `Enter` | Drill in: stack → its processes → that process's logs → full screen |
+| `1`-`9`, `[` `]` | Jump to a stack; previous / next stack |
+| In the logs: `j` `k` | Move a highlighted line (hold to repeat); the view stops following until `G` |
+| `gg` / `G` | Oldest line / newest line, following again |
+| `Ctrl-d` `Ctrl-u` | Half a screen down / up |
+| `V`, then `y` | Select lines from the highlighted one and copy them; `y` alone copies the highlighted line |
+| `r` / `s` / `S` | Restart / stop / start the selected process |
+| `S` on a stopped stack | `devenv up -d` (asks first) |
+| `R` | Restart every process in the stack (asks first) |
+| `x` | Stop every other stack's running processes, keeping their managers up so `S` starts them again; shared (pinned) stacks keep running (asks first) |
+| `D` | `devenv processes down` for the stack; for a hung manager or one whose folder is gone, SIGTERM to the manager instead (asks first) |
+| `o` / `y` | Open / copy the process's URL (over SSH, `o` copies with OSC 52); in the logs pane `y` copies log lines instead |
+| `f` / `L` | Full-screen logs / stdout, stderr or both |
+| `A` | Logs of every process in the stack together, interleaved in arrival order with coloured names, like `docker compose logs` |
+| `T` | Show when devdeck received each line; lines from before it opened stay blank, since devenv keeps no times |
+| `c` | Clear the logs pane (the selected process, or all with `A`); devenv keeps the log, so `devdeck logs` still shows it |
+| `w` | Wrap long log lines (on by default) or cut them at the pane edge |
+| `y` / `Y` in the logs | Copy the lines on screen / every line that passes the filter |
+| `m` | Mouse on or off. Off, the terminal selects text normally; on, hold Shift (Option in some terminals) to select |
+| `PgUp` `PgDn` | A screen up / down in the logs |
+| `/` | Filter the log (case-insensitive, matches highlighted); `Esc` clears. In the stack list, find a stack by name, branch or process; `n`/`N` jump to the next match |
+| `z` | Sort stacks: problems first, name, most running |
+| `e` | Edit settings (`config.toml`) in `$VISUAL`/`$EDITOR`; they reload when you close it. A file Home Manager manages is read-only, so `e` says to change `programs.devdeck.settings` instead |
+| `O` | Open the process's ports one after another |
+| `W` | Wait until every process in the stack settles, then summarise (`3 ready, 1 gave_up`) |
+| `t` | Show or hide stopped worktrees of the same repos, so `S` can start one |
+| `a` | Hand off to `devenv processes attach` in that stack |
+| `?`, `q` | Help, quit (stacks keep running) |
+| Mouse | Click a stack, tab, process or pane to select it; the wheel scrolls logs and moves through lists. Drag over log lines to copy them (whole lines, without the other panes). Hold Shift (Option in some terminals) for the terminal's own selection |
+
+## How it works
+
+- **Discovery.** Each running stack has `/tmp/devenv-<hash>/processes/native.sock`.
+  A stack counts as live when `native-manager.pid` names a running process and the
+  socket answers `list`; the project folder is that process's working directory.
+  Stale `/tmp/devenv-*` folders are ignored.
+- **Reads** go over the socket: `list` every two seconds and one `attach` stream per
+  stack for status changes and log lines.
+- **Process actions** (restart, stop, start) go straight to the stack's socket, so they
+  reach the exact manager on screen even when two devenv profiles share a folder.
+  `down` and `up -d` run the devenv CLI in the stack's folder. Repeated keys don't
+  queue duplicate actions, and a CLI action that runs past two minutes is reported as
+  "outcome unknown" rather than failed.
+- **Stack states.** A stack is identified by its runtime folder. It is *hung* when its
+  manager is alive but the socket doesn't answer within 1.5 seconds (devdeck keeps the
+  last processes it saw), and *folder gone* when the manager's project folder no longer
+  exists. Sockets are asked in parallel, so one hung stack doesn't slow the rest.
+- **Phases** show how long a process has been starting, waiting, stopping or failed;
+  `≥` means the phase began before devdeck started. Over a minute in a transient phase
+  is highlighted. `exited` is a warning, not a failure: the socket has no exit code, so a
+  finished one-shot job looks the same as a crash.
+- **HTTP checks.** Every 10 seconds, ports named `http`, `ui` or `web` on ready
+  processes get one `GET /` on localhost. The status code shows next to the port; 5xx,
+  refused or no reply is red, so "ready but broken" stands out.
+- **Notifications.** When a process gives up while devdeck is open, macOS shows a
+  notification (the terminal bell over SSH).
+- **Logs** come from the attach stream, keep 2,000 lines per process across reconnects
+  (devenv replays only the last 50 per stream, so a marker shows where lines may repeat),
+  and cut lines longer than 2,000 characters.
+- **Pinned stacks** always show, even when stopped, are named by their own folder, and
+  are never stopped by `x`. Set them with `pins` or `DEVDECK_PIN` (a colon-separated list
+  of devenv roots); there are none by default.
+
+The socket protocol is internal to devenv and unversioned. devdeck was written against
+devenv 2.4 (`devenv-processes/src/manager.rs`) and tolerates unknown phases and fields.
+If a devenv upgrade changes it, `devdeck ls` shows the error on the affected stack.
+
+## Configuration
+
+Settings come from `~/.config/devdeck/config.toml` (or `$XDG_CONFIG_HOME`, or
+`$DEVDECK_CONFIG`), and `DEVDECK_*` environment variables override the file. Nothing is
+required. `devdeck config --init` writes a commented file with every setting, and
+`devdeck config` shows what is in effect and where each value came from. Unknown keys
+are an error, so a typo is reported instead of silently ignored; a broken file is
+reported and the defaults are used. `devdeck config --check` validates the file and
+exits 1 if it is broken.
+
+```toml
+pins = ["~/code/devenvs/common"]            # always listed, never stopped by x
+stuck_after_secs = 60                       # flag slow starts after this long
+open_ports = ["http", "https", "ui", "web"] # which port o and y prefer
+
+[http]
+enabled = true
+interval_secs = 10
+ports = ["http", "ui", "web"]               # port names that get a GET
+path = "/"                                  # e.g. "/health"
+```
+
+| Key | Variable | Default |
+| --- | --- | --- |
+| `pins` | `DEVDECK_PIN` (colon-separated) | none |
+| `runtime_dirs` | `DEVDECK_RUNTIME_DIRS` | `/tmp` and `$XDG_RUNTIME_DIR` |
+| `devenv` | `DEVDECK_DEVENV` | `devenv` |
+| `notify` | `DEVDECK_NOTIFY` | `true` |
+| `worktrees` | `DEVDECK_WORKTREES` | `true` |
+| `http.enabled` | `DEVDECK_HTTP` | `true` |
+| `stuck_after_secs`, `open_ports`, `http.*` | | as above |
+
+## Checks
+
+```sh
+devenv shell -- cargo test
+devenv shell -- cargo clippy --all-targets
+devdeck snapshot 118x30             # render one frame as text, read-only
+devdeck snapshot 80x16 --picker
+```
+
+## Releases
+
+Pushing a tag such as `v0.2.0` builds macOS and Linux binaries and drafts a GitHub
+release. macOS builds are signed and notarized when the repository has the signing
+secrets (`DEVELOPER_ID_P12_BASE64`, `DEVELOPER_ID_P12_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `DEVELOPER_TEAM_ID`); without them the binaries are unsigned.
+
+## License
+
+MIT

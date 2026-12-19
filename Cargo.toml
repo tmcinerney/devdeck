@@ -1,0 +1,32 @@
+[package]
+name = "devdeck"
+version = "0.1.0"
+edition = "2024"
+description = "One terminal view across every running devenv stack"
+license = "MIT"
+repository = "https://github.com/tmcinerney/devdeck"
+readme = "README.md"
+keywords = ["devenv", "tui", "process-manager", "logs", "nix"]
+categories = ["command-line-utilities", "development-tools"]
+publish = false
+
+[dependencies]
+anyhow = "1.0"
+clap = { version = "4.6", features = ["derive"] }
+clap_complete = "4.6.12"
+crossterm = "0.29"
+libc = "0.2"
+ratatui = "0.30"
+regex = "1.13.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "1.2.3"
+unicode-width = "0.2"
+
+
+[dev-dependencies]
+tempfile = "3.24"
+
+[profile.release]
+strip = true
+lto = "thin"
