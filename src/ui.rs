@@ -1413,7 +1413,7 @@ impl App {
             return self.set_status("nothing else is running (pinned stacks are kept)", false);
         }
         lines.push(String::new());
-        lines.push("Shared stacks (common) keep running. Managers stay up, so S starts".into());
+        lines.push("Pinned stacks keep running. Managers stay up, so S starts".into());
         lines.push("a process again.".into());
         if !hung.is_empty() {
             lines.push(format!("Skipped, not answering: {}", hung.join(", ")));

@@ -49,7 +49,7 @@ pub struct Stack {
 impl Stack {
     /// The name used to address this stack on the command line: the worktree name,
     /// then `/subfolder` when the devenv root is a subfolder, then `@runtime` when
-    /// profiles share the folder. For example `common`, `shop-login/api`.
+    /// profiles share the folder. For example `services`, `shop-login/api`.
     pub fn id(&self) -> String {
         let mut id = self.name();
         if let Some(sub) = self.subdir() {
@@ -88,7 +88,7 @@ impl Stack {
         if self.orphan {
             return "(folder gone)".into();
         }
-        // A pinned shared stack is named by its own folder (`common`), not its repo's.
+        // A pinned shared stack is named by its own folder (`services`), not its repo's.
         let base = if self.pinned {
             &self.root
         } else {
@@ -605,12 +605,12 @@ mod tests {
     #[test]
     fn stopped_pin_is_listed() {
         let tmp = tempfile::tempdir().unwrap();
-        let common = tmp.path().join("devenvs/common");
+        let common = tmp.path().join("shared/services");
         fs::create_dir_all(&common).unwrap();
         let stacks = discover_in(&tmp.path().join("nothing"), &[common]);
         assert_eq!(stacks.len(), 1);
         assert!(stacks[0].pinned && !stacks[0].live);
-        assert_eq!(stacks[0].name(), "common");
+        assert_eq!(stacks[0].name(), "services");
     }
 
     #[test]

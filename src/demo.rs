@@ -49,8 +49,8 @@ fn stack(worktree: &str, sub: &str, branch: &str, processes: Vec<ProcessInfo>) -
 pub fn stacks() -> Vec<Stack> {
     use Phase::*;
     let mut common = stack(
-        "devenvs",
-        "common",
+        "shared",
+        "services",
         "main",
         vec![
             proc("postgres", Ready, 0, &[("main", 5432)]),

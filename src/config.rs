@@ -287,7 +287,7 @@ pub const TEMPLATE: &str = r#"# devdeck settings. Every key is optional; DEVDECK
 # this file. `devdeck config` shows what is in effect and where each value came from.
 
 # Stacks always listed, even when stopped. `~` is expanded.
-# pins = ["~/code/devenvs/common"]
+# pins = ["~/code/shared-services"]
 
 # Folders searched for devenv's runtime folders (devenv-*).
 # runtime_dirs = ["/tmp"]

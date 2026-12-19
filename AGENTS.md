@@ -4,7 +4,7 @@ devdeck is a public, MIT-licensed project. Everything committed here, including 
 messages, is public and should make sense to anyone who uses devenv.
 
 - Keep personal and company details out: no home paths, hostnames, employer or project
-  names, internal URLs or secrets. Use generic examples (`shop-login/api`, `common`).
+  names, internal URLs or secrets. Use generic examples (`shop-login/api`, `services`).
 - Keep defaults neutral. Machine-specific choices (pinned stacks, editors, ports) belong
   in the user's `config.toml` or their Home Manager `programs.devdeck.settings`.
 - Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` before

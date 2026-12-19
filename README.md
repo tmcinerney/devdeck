@@ -39,7 +39,7 @@ programs.devdeck = {
   enable = true;
   skillDirs = [ ".claude/skills" ];   # agent skill, see "For AI agents"
   settings = {                        # optional; written to ~/.config/devdeck/config.toml
-    pins = [ "~/code/devenvs/common" ];
+    pins = [ "~/code/shared-services" ];
     http.path = "/health";
   };
 };
@@ -82,7 +82,7 @@ Every flag has a long name; the short ones are `-a` `--all`, `-s` `--stack`, `-n
 `--context`. `devdeck COMMAND --help` explains each.
 
 **Which stack?** A stack's id is its worktree name plus its subfolder, as `ls` prints
-it: `common`, `admin-ui`, `shop-login/api`. Two checkouts that would share an
+it: `services`, `admin-ui`, `shop-login/api`. Two checkouts that would share an
 id get their branch added: `shop/api:main`. `-s` takes that id, the name, the
 folder, or any unique part (`-s login`). Without `-s`, process commands use the stack
 whose folder you're in, then the only running stack with a process of that name, and
@@ -217,7 +217,7 @@ reported and the defaults are used. `devdeck config --check` validates the file 
 exits 1 if it is broken.
 
 ```toml
-pins = ["~/code/devenvs/common"]            # always listed, never stopped by x
+pins = ["~/code/shared-services"]            # always listed, never stopped by x
 stuck_after_secs = 60                       # flag slow starts after this long
 open_ports = ["http", "https", "ui", "web"] # which port o and y prefer
 

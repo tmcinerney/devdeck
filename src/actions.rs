@@ -175,7 +175,7 @@ fn last_line(text: &str) -> String {
 }
 
 /// Stacks that "stop all but this" would stop: every other reachable stack, except
-/// pinned shared stacks such as `devenvs/common`, which other worktrees depend on.
+/// pinned shared stacks such as a shared Postgres, which other worktrees depend on.
 pub fn stop_others_targets<'a>(stacks: &'a [Stack], keep: &Path) -> Vec<&'a Stack> {
     stacks
         .iter()
