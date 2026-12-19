@@ -12,5 +12,9 @@ messages, is public and should make sense to anyone who uses devenv.
 - The skill text (`devdeck skill`) and the shell completions are generated from the clap
   definitions; change those, not copies. A test fails if the skill names a flag that
   doesn't exist.
-- macOS signing runs in the release workflow from repository secrets; never commit
-  certificates, keys or passwords.
+- macOS signing runs in the release workflow from the `release` environment's secrets;
+  never commit certificates, keys or passwords.
+- Releases come from Release Please: use conventional commit and PR titles (`feat:`,
+  `fix:`), since they become the version bump and changelog. Don't edit CHANGELOG.md,
+  the version in Cargo.toml or `nix/release.json` by hand; the release workflow updates
+  them (the last through a pin PR that merges itself).
