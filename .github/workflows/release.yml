@@ -23,7 +23,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      actions: write # dispatch CI on the release PR
+      actions: write # approve the release PR's CI runs
     outputs:
       created: ${{ steps.rp.outputs.release_created }}
       tag: ${{ steps.rp.outputs.tag_name }}
@@ -33,14 +33,18 @@ jobs:
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
-      # PRs opened with the workflow token don't start CI on their own; dispatching it does,
-      # so the release PR gets the required checks like any other.
-      - name: Run CI on the release PR
+      # GitHub holds CI on PRs opened with the workflow token until someone approves it,
+      # and the required checks only count the PR's own runs, so approve them here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.rp.outputs.pr != ''
+        with:
+          persist-credentials: false
+      - name: Approve CI on the release PR
         if: steps.rp.outputs.pr != ''
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ steps.rp.outputs.pr }}
-        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$(jq -r .headBranchName <<<"$PR")"
+        run: scripts/approve-pr-runs.sh "$(jq -r .headBranchName <<<"$PR")"
 
   build:
     needs: release-please
@@ -197,5 +201,6 @@ jobs:
           gh pr create --base main --head "$branch" \
             --title "chore(nix): use the ${TAG} release binaries" \
             --body "Points the Nix package at the [${TAG}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}) release archives. Merges itself once CI passes."
-          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
+          sleep 5 # let GitHub queue the PR's runs
           gh pr merge "$branch" --auto --squash
+          scripts/approve-pr-runs.sh "$branch"
