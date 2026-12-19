@@ -1,9 +1,14 @@
 # devdeck
 
 One terminal view across every running [devenv](https://devenv.sh) stack on a machine:
-the shared stack (for example `devenvs/common`) plus one per worktree. It shows each
-stack's processes, phase, ports and live logs, and restarts, stops and starts processes.
-It is a view over devenv, with no daemon or state of its own; a config file is optional.
+one per project or git worktree, plus any shared stack they all use (a common Postgres,
+say). It shows each stack's processes, phase, ports and live logs; restarts, stops and
+starts processes and whole stacks; and searches logs. It is a view over devenv, with no
+daemon or state of its own; a config file is optional.
+
+It needs devenv 2.4 or later with its native process manager
+(`process.manager.implementation = "native";` in `devenv.nix`), whose socket it reads.
+It runs on macOS and Linux.
 
 ## Install
 
