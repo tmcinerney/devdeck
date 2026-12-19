@@ -678,7 +678,7 @@ impl App {
                     });
                 self.stacks = stacks;
                 if first_load || self.sel_key.is_none() {
-                    // Start on a worktree stack; shared stacks are summarised in the left pane.
+                    // Start on a worktree stack rather than a pinned shared one.
                     let first = self
                         .stacks
                         .iter()
@@ -1303,7 +1303,7 @@ impl App {
             jobs.push((Target::of(s), Action::StopAll(running)));
         }
         if jobs.is_empty() {
-            return self.set_status("nothing else is running (shared stacks are kept)", false);
+            return self.set_status("nothing else is running (pinned stacks are kept)", false);
         }
         lines.push(String::new());
         lines.push("Shared stacks (common) keep running. Managers stay up, so S starts".into());
@@ -1812,11 +1812,17 @@ impl App {
                 ])
                 .style(row_style),
             );
-            let sub = [s.subdir(), s.branch.clone()]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" · ");
+            // Pinned stacks are shared by the others (Postgres, tracing): they always show,
+            // and `x` never stops them.
+            let sub = [
+                s.subdir(),
+                s.branch.clone(),
+                s.pinned.then(|| "pinned".to_string()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
             let sub = if self.mode == Mode::Picker {
                 format!("{sub}  {}", tilde(&s.root))
             } else {
@@ -1838,31 +1844,6 @@ impl App {
         }
 
         if self.mode == Mode::Dashboard {
-            if let Some(shared) = self.stacks.iter().find(|s| s.pinned && s.live) {
-                lines.push(Line::raw(""));
-                lines.push(Line::from(Span::styled(" shared", t.bold(t.muted))));
-                for p in &shared.processes {
-                    // The first port is the one people use; the count says there are more.
-                    let ports = match p.ports.as_slice() {
-                        [] => String::new(),
-                        [one] => format!(":{}", one.port),
-                        [first, rest @ ..] => {
-                            let main = p
-                                .ports
-                                .iter()
-                                .find(|b| b.name == "ui" || b.name == "http" || b.name == "main")
-                                .unwrap_or(first);
-                            format!(":{} +{}", main.port, rest.len())
-                        }
-                    };
-                    let (dot, c) = t.phase(p.phase);
-                    lines.push(Line::from(vec![
-                        Span::styled(format!("  {dot} "), t.fg(c)),
-                        Span::styled(format!("{:<15}", truncate(&p.name, 15)), t.muted()),
-                        Span::styled(ports, t.fg(t.link)),
-                    ]));
-                }
-            }
             let collisions = discovery::port_collisions(&self.stacks);
             if !collisions.is_empty() {
                 lines.push(Line::raw(""));
@@ -2417,7 +2398,7 @@ impl App {
             ("r / s / S", "restart / stop / start the process"),
             ("S on a stopped stack", "devenv up -d"),
             ("R", "restart every process in the stack"),
-            ("x", "stop all other stacks (shared stacks keep running)"),
+            ("x", "stop all other stacks (pinned stacks keep running)"),
             ("D", "devenv processes down; SIGTERM if hung or folder gone"),
             ("o / y", "open / copy the process's URL"),
             (

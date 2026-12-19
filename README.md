@@ -134,7 +134,7 @@ Vim motions and arrow keys both work, and so does the mouse.
 | `r` / `s` / `S` | Restart / stop / start the selected process |
 | `S` on a stopped stack | `devenv up -d` (asks first) |
 | `R` | Restart every process in the stack (asks first) |
-| `x` | Stop every other stack's running processes, keeping their managers up so `S` starts them again; shared (pinned) stacks keep running (asks first) |
+| `x` | Stop every other stack's running processes, keeping their managers up so `S` starts them again; pinned stacks keep running (asks first) |
 | `D` | `devenv processes down` for the stack; for a hung manager or one whose folder is gone, SIGTERM to the manager instead (asks first) |
 | `o` / `y` | Open / copy the process's URL (over SSH, `o` copies with OSC 52); in the logs pane `y` copies log lines instead |
 | `f` / `L` | Full-screen logs / stdout, stderr or both |
@@ -184,8 +184,9 @@ Vim motions and arrow keys both work, and so does the mouse.
 - **Logs** come from the attach stream, keep 2,000 lines per process across reconnects
   (devenv replays only the last 50 per stream, so a marker shows where lines may repeat),
   and cut lines longer than 2,000 characters.
-- **Pinned stacks** always show, even when stopped, are named by their own folder, and
-  are never stopped by `x`. Set them with `pins` or `DEVDECK_PIN` (a colon-separated list
+- **Pinned stacks** are shared services other stacks use (a common Postgres, tracing).
+  They always show, even when stopped, carry a `pinned` label, are named by their own
+  folder, and are never stopped by `x`. Set them with `pins` or `DEVDECK_PIN` (a colon-separated list
   of devenv roots); there are none by default.
 
 The socket protocol is internal to devenv and unversioned. devdeck was written against
