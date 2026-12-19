@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Point nix/release.json at a devdeck release: its version and each archive's hash.
+
+    scripts/pin-nix-release.py v0.2.0
+
+Reads the .sha256 files published with the release, so nothing is downloaded twice.
+"""
+import base64
+import json
+import pathlib
+import sys
+import urllib.request
+
+tag = sys.argv[1]
+if not tag.startswith("v"):
+    sys.exit(f"expected a tag like v0.2.0, got {tag!r}")
+path = pathlib.Path(__file__).resolve().parent.parent / "nix" / "release.json"
+release = json.loads(path.read_text())
+base = f"https://github.com/tmcinerney/devdeck/releases/download/{tag}"
+hashes = {}
+for system, target in release["targets"].items():
+    url = f"{base}/devdeck-{tag}-{target}.tar.gz.sha256"
+    hex_digest = urllib.request.urlopen(url).read().decode().split()[0]
+    if len(hex_digest) != 64:
+        sys.exit(f"bad checksum at {url}")
+    hashes[system] = "sha256-" + base64.b64encode(bytes.fromhex(hex_digest)).decode()
+release["version"] = tag[1:]
+release["hashes"] = hashes
+path.write_text(json.dumps(release, indent=2) + "\n")
+print(f"nix/release.json -> {tag}")

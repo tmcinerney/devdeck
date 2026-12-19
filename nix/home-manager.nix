@@ -39,12 +39,13 @@ in
 
     package = mkOption {
       type = types.package;
-      default = pkgs.callPackage ./package.nix { };
-      defaultText = lib.literalExpression "pkgs.callPackage ./nix/package.nix { }";
-      # AIDEV-NOTE: the hook for a signed build. A host that signs or notarizes
-      # devdeck builds it elsewhere and points this at the signed artifact, as the
-      # Dotfiles beckon module does; this module never signs anything itself.
-      description = "The devdeck package to install. Override it to use a signed build.";
+      default =
+        let
+          bin = pkgs.callPackage ./package-bin.nix { };
+        in
+        if bin != null then bin else pkgs.callPackage ./package.nix { };
+      defaultText = lib.literalExpression "the prebuilt release binary (nix/package-bin.nix), else a source build";
+      description = "The devdeck package to install. Defaults to the prebuilt release binary, which is signed and notarized on macOS.";
     };
 
     # Every key devdeck reads, typed, so a typo or a wrong type fails the build.

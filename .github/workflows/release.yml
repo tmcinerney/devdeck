@@ -23,6 +23,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: write # dispatch CI on the release PR
     outputs:
       created: ${{ steps.rp.outputs.release_created }}
       tag: ${{ steps.rp.outputs.tag_name }}
@@ -32,6 +33,14 @@ jobs:
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+      # PRs opened with the workflow token don't start CI on their own; dispatching it does,
+      # so the release PR gets the required checks like any other.
+      - name: Run CI on the release PR
+        if: steps.rp.outputs.pr != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.rp.outputs.pr }}
+        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$(jq -r .headBranchName <<<"$PR")"
 
   build:
     needs: release-please
@@ -156,3 +165,37 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release-please.outputs.tag }}
         run: gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+
+  # Point the Nix package (nix/release.json) at the new release's binaries, through a PR
+  # that merges itself once CI passes.
+  pin-nix:
+    needs: [release-please, upload]
+    if: needs.release-please.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true # pushes the pin branch
+      - name: Open the pin PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 scripts/pin-nix-release.py "$TAG"
+          branch="automation/nix-pin-${TAG}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$branch"
+          git commit -am "chore(nix): use the ${TAG} release binaries"
+          git push --force origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "chore(nix): use the ${TAG} release binaries" \
+            --body "Points the Nix package at the [${TAG}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}) release archives. Merges itself once CI passes."
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$branch"
+          gh pr merge "$branch" --auto --squash

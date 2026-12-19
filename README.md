@@ -21,12 +21,21 @@ regenerate them.
 
 ## Install
 
+With Homebrew:
+
+```sh
+brew install tmcinerney/tap/devdeck
+```
+
 With Nix, run it once or install it from the flake:
 
 ```sh
 nix run github:tmcinerney/devdeck
 nix profile install github:tmcinerney/devdeck
 ```
+
+Both install the prebuilt release binary (signed and notarized on macOS), so nothing is
+compiled. `nix build github:tmcinerney/devdeck#from-source` builds from source instead.
 
 With Home Manager, add the flake as an input and import its module:
 
@@ -48,8 +57,8 @@ programs.devdeck = {
 
 Every key in `settings` is a typed option, so a typo or a wrong type fails the build,
 and the generated file is checked with `devdeck config --check`. Leave `settings` empty
-to keep editing the file by hand. `programs.devdeck.package` swaps in another build, such
-as a signed one.
+to keep editing the file by hand. `programs.devdeck.package` defaults to the prebuilt release
+binary; set it to `inputs.devdeck.packages.${pkgs.system}.from-source` to build from source.
 
 Shell completions for bash, zsh and fish are generated from the same definitions as the
 command line, so they never go stale; the Nix package installs them. Otherwise:

@@ -15,12 +15,24 @@
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in
     {
-      packages = forAllSystems (pkgs: {
-        default = pkgs.callPackage ./nix/package.nix { };
-      });
+      # default: the released, prebuilt binary (signed and notarized on macOS), so
+      # installing needs no compile. from-source: built from this checkout.
+      packages = forAllSystems (
+        pkgs:
+        let
+          src = pkgs.callPackage ./nix/package.nix { };
+          bin = pkgs.callPackage ./nix/package-bin.nix { };
+        in
+        {
+          default = if bin != null then bin else src;
+          prebuilt = bin;
+          from-source = src;
+        }
+      );
 
       checks = forAllSystems (pkgs: {
-        default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        default = self.packages.${pkgs.stdenv.hostPlatform.system}.from-source;
+        prebuilt = self.packages.${pkgs.stdenv.hostPlatform.system}.prebuilt;
       });
 
       formatter = forAllSystems (pkgs: pkgs.nixfmt);
