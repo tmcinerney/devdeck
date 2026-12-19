@@ -1,0 +1,22 @@
+name: Bug report
+description: Something in devdeck doesn't work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce
+      description: Commands or keys, and what your stacks looked like (`devdeck ps --json` helps).
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Output of `devdeck --version` and `devenv version`, and your OS.
+    validations:
+      required: true
