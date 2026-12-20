@@ -224,3 +224,13 @@ jobs:
           sleep 5 # let GitHub queue the PR's runs
           gh pr merge "$branch" --auto --squash
           scripts/approve-pr-runs.sh "$branch"
+
+  # Rebuild devdeck.trav.sh so its version, frames and recent changes match the release.
+  site:
+    needs: [release-please, upload]
+    if: needs.release-please.outputs.created == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/site.yml

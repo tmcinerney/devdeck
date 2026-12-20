@@ -1,12 +1,15 @@
 name: Site
 
 # Builds site/ into a static page whose dashboard frames come from this commit's
-# `devdeck snapshot --demo --html`, and deploys it to GitHub Pages. Runs when a release is
-# published (so the site matches the released version) and on demand.
+# `devdeck snapshot --demo --html`, and deploys it to GitHub Pages.
+# Release calls it after each release (a release created with the workflow token can't
+# trigger a workflow itself); a push that changes only the site deploys it too.
 on:
-  release:
-    types: [published]
+  workflow_call:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [site/**, scripts/build-site.mjs, .github/workflows/site.yml]
 
 permissions: {}
 
@@ -28,7 +31,7 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo build
+      - run: cargo build --locked
       - run: node scripts/build-site.mjs
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
