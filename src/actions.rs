@@ -177,7 +177,9 @@ fn run_captured(mut cmd: Command, what: &str, deadline: Duration) -> Result<Stri
             break status;
         }
         if started.elapsed() > deadline {
-            // The readers end when the command (and anything holding its pipes) exits.
+            // Left running on purpose: a first `devenv up` can still be building, and
+            // killing it mid-build would leave the stack half up. The readers end when
+            // the command (and anything holding its pipes) exits.
             bail!(
                 "{what} still running after {}s; outcome unknown",
                 deadline.as_secs()

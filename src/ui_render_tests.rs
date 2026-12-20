@@ -751,3 +751,21 @@ fn header_names_the_filters_that_hide_log_lines() {
         "{h}"
     );
 }
+
+#[test]
+fn a_failed_action_shows_its_cause_not_just_what_was_tried() {
+    let (tx, rx) = mpsc::sync_channel(QUEUE);
+    let mut app = App::new(Mode::Dashboard, tx);
+    let dir = tempfile::tempdir().unwrap();
+    // A launch prefix that doesn't exist: the spawn fails with an OS error.
+    let target = crate::actions::Target {
+        root: dir.path().to_path_buf(),
+        socket: None,
+        prefix: vec!["/nonexistent/devenv-wrapper".into()],
+    };
+    app.run_action(target, crate::actions::Action::Up);
+    let msg = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    app.handle_msg(msg);
+    let status = footer(&app, 200);
+    assert!(status.contains("No such file or directory"), "{status}");
+}

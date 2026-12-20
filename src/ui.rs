@@ -1250,7 +1250,8 @@ impl App {
         self.pending += 1;
         self.set_status(format!("{what} ..."), false);
         thread::spawn(move || {
-            let res = actions::run(&target, &action).map_err(|e| e.to_string());
+            // {:#} keeps the cause chain: "run devenv up -d in /x: No such file or directory".
+            let res = actions::run(&target, &action).map_err(|e| format!("{e:#}"));
             let _ = tx.send(Msg::ActionDone(id, what, res));
         });
     }
@@ -2041,7 +2042,7 @@ impl App {
         let url = actions::url_for(b.port);
         match actions::open_url(&url) {
             Ok(m) => self.set_status(format!("{} ({}/{n}): {m}", b.name, i + 1), false),
-            Err(e) => self.set_status(e.to_string(), true),
+            Err(e) => self.set_status(format!("{e:#}"), true),
         }
     }
 
@@ -2068,7 +2069,7 @@ impl App {
         } else {
             match actions::open_url(&url) {
                 Ok(m) => self.set_status(m, false),
-                Err(e) => self.set_status(e.to_string(), true),
+                Err(e) => self.set_status(format!("{e:#}"), true),
             }
         }
     }
