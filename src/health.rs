@@ -108,12 +108,17 @@ mod tests {
 
     #[test]
     fn refused_port() {
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        assert_eq!(check(port, "/", Duration::from_millis(800)), Http::Refused);
+        // A freed port can be taken at once by another test listening on ::1 (check tries
+        // both), so allow a few fresh ports before calling it a failure.
+        let refused = (0..5).any(|_| {
+            let port = TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            check(port, "/", Duration::from_millis(800)) == Http::Refused
+        });
+        assert!(refused);
     }
 
     #[test]
