@@ -174,8 +174,8 @@ fn worktree_paths(main: &Path) -> Vec<PathBuf> {
 }
 
 pub fn stack_state(s: &Stack) -> String {
-    if !s.live {
-        return "stopped".into();
+    if s.run_state() != crate::discovery::RunState::Running {
+        return s.count_label();
     }
     let (ready, total) = s.ready_count();
     match s.health() {

@@ -120,17 +120,16 @@ fn live_stacks(all: bool) -> Vec<Stack> {
 }
 
 fn state_label(s: &Stack) -> String {
-    if s.unresponsive {
-        "hung".into()
-    } else if s.orphan {
-        "folder gone".into()
-    } else if s.live {
-        let (ready, total) = s.ready_count();
-        format!("{ready}/{total} ready")
-    } else {
-        match s.binding.as_ref().filter(|b| !b.profiles.is_empty()) {
-            Some(b) => format!("stopped [{}]", b.profiles.join(",")),
-            None => "stopped".into(),
+    use crate::discovery::RunState;
+    match s.run_state() {
+        RunState::Running if s.orphan => "folder gone".into(),
+        RunState::Running => format!("{} ready", s.count_label()),
+        RunState::Hung => s.count_label(),
+        RunState::Stopped | RunState::Dormant => {
+            match s.binding.as_ref().filter(|b| !b.profiles.is_empty()) {
+                Some(b) => format!("stopped [{}]", b.profiles.join(",")),
+                None => s.count_label(),
+            }
         }
     }
 }
@@ -340,7 +339,11 @@ fn socket_of(s: &Stack) -> Result<PathBuf> {
         bail!(
             "{} is {}",
             s.id(),
-            if s.live { "not answering" } else { "stopped" }
+            if s.run_state() == crate::discovery::RunState::Hung {
+                "not answering"
+            } else {
+                "stopped"
+            }
         );
     }
     s.socket().context("stack has no socket")

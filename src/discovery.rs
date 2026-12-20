@@ -52,7 +52,46 @@ pub struct Stack {
     pub owner: Option<String>,
 }
 
+/// What a stack is doing, from the flags discovery sets. `orphan` and `pinned` stay
+/// flags: they say where a stack came from, not whether it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunState {
+    /// The manager runs and answers.
+    Running,
+    /// The manager runs but its socket doesn't answer.
+    Hung,
+    /// Not running.
+    Stopped,
+    /// A stopped worktree offered so it can be started (hidden by default).
+    Dormant,
+}
+
 impl Stack {
+    pub fn run_state(&self) -> RunState {
+        if self.unresponsive {
+            RunState::Hung
+        } else if self.live {
+            RunState::Running
+        } else if self.dormant {
+            RunState::Dormant
+        } else {
+            RunState::Stopped
+        }
+    }
+
+    /// The short state shown beside a stack: "hung", "2/3" (ready of counted), or
+    /// "stopped".
+    pub fn count_label(&self) -> String {
+        match self.run_state() {
+            RunState::Hung => "hung".into(),
+            RunState::Running => {
+                let (ready, total) = self.ready_count();
+                format!("{ready}/{total}")
+            }
+            RunState::Stopped | RunState::Dormant => "stopped".into(),
+        }
+    }
+
     /// The name used to address this stack on the command line: the worktree name,
     /// then `/subfolder` when the devenv root is a subfolder, then `@runtime` when
     /// profiles share the folder. For example `services`, `shop-login/api`.
@@ -764,5 +803,26 @@ mod tests {
         fs::create_dir_all(other.join(".git")).unwrap();
         assert_eq!(common_git_dir(&wt), common_git_dir(&main));
         assert_ne!(common_git_dir(&other), common_git_dir(&main));
+    }
+
+    #[test]
+    fn run_state_and_its_label() {
+        let mut s = stack("/w/shop", vec![]);
+        s.live = true;
+        assert_eq!(s.run_state(), RunState::Running);
+        assert_eq!(s.count_label(), "0/0");
+        s.unresponsive = true;
+        assert_eq!(
+            (s.run_state(), s.count_label().as_str()),
+            (RunState::Hung, "hung")
+        );
+        s.live = false;
+        s.unresponsive = false;
+        assert_eq!(
+            (s.run_state(), s.count_label().as_str()),
+            (RunState::Stopped, "stopped")
+        );
+        s.dormant = true;
+        assert_eq!(s.run_state(), RunState::Dormant);
     }
 }
