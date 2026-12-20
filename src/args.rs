@@ -173,7 +173,7 @@ pub enum Cmd {
         json: bool,
     },
     /// List every worktree of each repo that has a stack: its branch against the repo's
-    /// main branch, its last commit, flags (merged, idle, uncommitted changes) and stacks.
+    /// main branch, its last commit, flags (merged, idle, uncommitted changes, in use) and stacks.
     Worktrees {
         /// Print JSON.
         #[arg(long)]

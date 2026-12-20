@@ -56,7 +56,7 @@ long flag names shown below in commands you write.
    stack or program holds); it exits 1 when there is one.
 7. **Find worktrees.** `devdeck worktrees --json` lists every worktree of each repo with
    a stack: branch, commits ahead of and behind the main branch, last commit, whether
-   it is merged, idle or has uncommitted changes, and its stacks.
+   it is merged, idle, has uncommitted changes or is in use by a process, and its stacks.
 8. **Connect or watch.** `devdeck port PROCESS` prints its port; `devdeck events --json`
    streams phase changes until interrupted; `devdeck watch --json` prints only problems
    (a process that gave up or is crash-looping).
