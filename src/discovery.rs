@@ -117,13 +117,16 @@ impl Stack {
         (!rel.is_empty() && rel != self.name()).then_some(rel)
     }
 
-    /// Ready processes, out of those that have been started. A process that was never
-    /// started (an optional one, `start.enable = false`) doesn't count against the stack.
+    /// Ready processes, out of those meant to be running. A process never started (an
+    /// optional one, `start.enable = false`) or stopped on purpose doesn't count against
+    /// the stack; one that exited or gave up still does.
     pub fn ready_count(&self) -> (usize, usize) {
-        let started = self
-            .processes
-            .iter()
-            .filter(|p| p.phase != protocol::Phase::NotStarted);
+        let started = self.processes.iter().filter(|p| {
+            !matches!(
+                p.phase,
+                protocol::Phase::NotStarted | protocol::Phase::Stopped
+            )
+        });
         let (mut ready, mut total) = (0, 0);
         for p in started {
             total += 1;
@@ -565,6 +568,7 @@ mod tests {
             vec![
                 proc("web", Phase::Ready, None),
                 proc("admin", Phase::NotStarted, None),
+                proc("panel", Phase::Stopped, None),
             ],
         );
         assert_eq!(s.ready_count(), (1, 1));

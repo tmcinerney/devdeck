@@ -198,7 +198,7 @@ Vim motions and arrow keys both work, and so does the mouse.
   "outcome unknown" rather than failed.
 - **Stack health.** Green when every started process is ready, amber while some are
   still starting or waiting, red when one has exited, given up or the manager is hung.
-  Optional processes that were never started (`start.enable = false`) don't count, so
+  Processes never started (optional ones, `start.enable = false`) or stopped on purpose don't count, so
   a stack with its required services up is green.
 - **Names.** A stack is named by its worktree, with the devenv folder beside it when
   that is a subfolder (`api` + `py`). A stack nested deeper (`stacks/web`) is named by
