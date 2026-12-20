@@ -841,7 +841,9 @@ impl App {
             Msg::Stacks(mut stacks) => {
                 let dormant = stacks.iter().filter(|s| s.dormant).count();
                 self.dormant_count = dormant;
-                if !self.show_dormant {
+                // With nothing running, every startable stack is listed, so the
+                // dashboard is a launcher rather than an empty screen.
+                if !self.show_dormant && stacks.iter().any(|s| s.live) {
                     stacks.retain(|s| !s.dormant);
                 }
                 self.sort.apply(&mut stacks);
@@ -1463,7 +1465,7 @@ impl App {
             let (name, root) = (s.name(), s.root.clone());
             self.confirm = Some(Confirm {
                 title: format!("Start {name}?"),
-                lines: vec![format!("Runs `devenv up -d` in {}", root.display())],
+                lines: crate::launcher::up_lines(s, &root),
                 jobs: vec![(Target::of(s), Action::Up)],
             });
             return;
@@ -1569,11 +1571,11 @@ impl App {
         self.set_status(
             if self.show_dormant {
                 format!(
-                    "showing {} stopped worktrees (S starts one)",
+                    "showing {} stopped stacks (S starts one)",
                     self.dormant_count
                 )
             } else {
-                "hiding stopped worktrees".to_string()
+                "hiding stopped stacks".to_string()
             },
             false,
         );
@@ -1959,7 +1961,7 @@ impl App {
         let keys: &[(&str, &str)] = match (self.mode, area.width) {
             (Mode::Picker, _) => &[
                 ("enter", "attach"),
-                ("t", "stopped worktrees"),
+                ("t", "stopped stacks"),
                 ("S", "start"),
                 ("j/k", "move"),
                 ("q", "quit"),
@@ -2225,7 +2227,7 @@ impl App {
             let msg = s
                 .error
                 .clone()
-                .unwrap_or_else(|| "Stopped. Press S to start it with `devenv up -d`.".into());
+                .unwrap_or_else(|| crate::launcher::stopped_note(s));
             f.render_widget(
                 Paragraph::new(msg)
                     .style(t.muted())
@@ -2748,7 +2750,7 @@ impl App {
             ("e", "edit settings (config.toml) in $EDITOR"),
             ("O", "open the process's ports one by one"),
             ("W", "wait until every process settles, then summarise"),
-            ("t", "show or hide stopped worktrees you can start"),
+            ("t", "show or hide stopped stacks you can start"),
             ("a", "devenv processes attach (q returns here)"),
             (
                 "mouse",
@@ -2926,6 +2928,10 @@ pub fn strip_ansi(s: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "ui_feature_tests.rs"]
+mod feature_tests;
+
+#[cfg(test)]
 #[path = "ui_render_tests.rs"]
 mod render_tests;
 
@@ -2957,6 +2963,7 @@ mod tests {
                 })
                 .collect(),
             error: None,
+            binding: None,
         }
     }
 

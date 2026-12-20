@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use crate::protocol::{self, ProcessInfo};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Stack {
     /// The devenv root: the folder holding devenv.nix (or the overlay's bound folder).
     pub root: PathBuf,
@@ -44,6 +44,9 @@ pub struct Stack {
     pub tag: Option<String>,
     pub processes: Vec<ProcessInfo>,
     pub error: Option<String>,
+    /// devenv's trust entry for the folder: where an out-of-tree binding comes from and
+    /// the profiles saved with it (see `trust`).
+    pub binding: Option<crate::trust::Binding>,
 }
 
 impl Stack {
@@ -173,20 +176,30 @@ pub enum Health {
 pub fn discover() -> Vec<Stack> {
     let cfg = crate::config::get();
     let bases: Vec<&Path> = cfg.runtime_dirs.iter().map(PathBuf::as_path).collect();
-    discover_in_all(&bases, &cfg.pins, cfg.worktrees)
+    let bindings = if cfg.available {
+        crate::trust::bindings()
+    } else {
+        Vec::new()
+    };
+    discover_in_all(&bases, &cfg.pins, cfg.worktrees, &bindings)
 }
 
 /// Discovery in one folder for tests. It never looks for stopped worktrees: those come
 /// from `git worktree list` in the test's own checkout, which differs per machine.
 #[cfg(test)]
 pub fn discover_in(base: &Path, pins: &[PathBuf]) -> Vec<Stack> {
-    discover_in_all(&[base], pins, false)
+    discover_in_all(&[base], pins, false, &[])
 }
 
 /// How long one discovery pass waits for every socket, in total.
 const PROBE_DEADLINE: Duration = Duration::from_millis(2000);
 
-pub fn discover_in_all(bases: &[&Path], pins: &[PathBuf], worktrees: bool) -> Vec<Stack> {
+pub fn discover_in_all(
+    bases: &[&Path],
+    pins: &[PathBuf],
+    worktrees: bool,
+    bindings: &[crate::trust::Binding],
+) -> Vec<Stack> {
     let mut by_key: BTreeMap<PathBuf, Stack> = BTreeMap::new();
 
     // Identify live managers synchronously (cheap), then ask their sockets in parallel
@@ -263,6 +276,7 @@ pub fn discover_in_all(bases: &[&Path], pins: &[PathBuf], worktrees: bool) -> Ve
         }
     }
 
+    add_bound(&mut by_key, bindings);
     if worktrees {
         add_stopped_worktrees(&mut by_key);
     }
@@ -310,6 +324,27 @@ fn disambiguate(stacks: &mut [Stack]) {
     let dup = count(stacks);
     for s in stacks.iter_mut().filter(|s| dup[&s.id()] > 1) {
         s.tag = Some(s.root.display().to_string());
+    }
+}
+
+/// Every folder devenv is allowed in: running stacks get their binding, and the rest are
+/// listed as stopped (dormant) so `S` or `devdeck up` can start them, even when nothing
+/// runs. Out-of-tree bindings have no devenv.nix of their own, so only this finds them.
+fn add_bound(by_key: &mut BTreeMap<PathBuf, Stack>, bindings: &[crate::trust::Binding]) {
+    for b in bindings {
+        let root = fs::canonicalize(&b.path).unwrap_or_else(|_| b.path.clone());
+        let mut found = false;
+        for s in by_key.values_mut().filter(|s| s.root == root) {
+            s.binding = Some(b.clone());
+            found = true;
+        }
+        if found {
+            continue;
+        }
+        let mut stack = describe(root.clone(), None, None);
+        stack.dormant = true;
+        stack.binding = Some(b.clone());
+        by_key.insert(root, stack);
     }
 }
 
@@ -412,6 +447,7 @@ fn describe(root: PathBuf, runtime: Option<PathBuf>, pid: Option<i32>) -> Stack 
         tag: None,
         processes: Vec::new(),
         error: None,
+        binding: None,
     }
 }
 
@@ -544,6 +580,7 @@ mod tests {
             tag: None,
             processes: procs,
             error: None,
+            binding: None,
         }
     }
 

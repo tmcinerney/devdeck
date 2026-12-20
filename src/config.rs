@@ -18,6 +18,7 @@ struct File {
     devenv: Option<String>,
     notify: Option<bool>,
     worktrees: Option<bool>,
+    available: Option<bool>,
     stuck_after_secs: Option<u64>,
     open_ports: Option<Vec<String>>,
     http: Option<HttpFile>,
@@ -61,6 +62,8 @@ pub struct Config {
     pub notify: bool,
     /// Look for stopped worktrees of repos that have a running stack.
     pub worktrees: bool,
+    /// List every folder devenv is allowed in (its trust database), running or not.
+    pub available: bool,
     /// A process starting, waiting or stopping longer than this is flagged.
     pub stuck_after_secs: u64,
     /// Port names `o` and `y` prefer, in order; otherwise the first port.
@@ -267,6 +270,7 @@ fn load(path: &Path, env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result
     };
     let notify = pick_bool("notify", "DEVDECK_NOTIFY", file.notify, true);
     let worktrees = pick_bool("worktrees", "DEVDECK_WORKTREES", file.worktrees, true);
+    let available = pick_bool("available", "DEVDECK_AVAILABLE", file.available, true);
     let http_file = file.http.unwrap_or_default();
     let http_enabled = pick_bool("http.enabled", "DEVDECK_HTTP", http_file.enabled, true);
 
@@ -294,6 +298,7 @@ fn load(path: &Path, env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result
         devenv,
         notify,
         worktrees,
+        available,
         stuck_after_secs: file.stuck_after_secs.unwrap_or(60),
         open_ports: file
             .open_ports
@@ -332,6 +337,10 @@ pub const TEMPLATE: &str = r#"# devdeck settings. Every key is optional; DEVDECK
 
 # List stopped worktrees of repos that have a running stack (`t`, `ls -a`).
 # worktrees = true
+
+# List every folder devenv is allowed in (`devenv allow`), running or not, so stopped
+# stacks can be started from devdeck (`t`, `ls -a`).
+# available = true
 
 # Flag a process that has been starting, waiting or stopping this long.
 # stuck_after_secs = 60
@@ -409,6 +418,7 @@ pub fn show(json: bool) -> Result<()> {
         ("devenv", format!("{:?}", c.devenv)),
         ("notify", c.notify.to_string()),
         ("worktrees", c.worktrees.to_string()),
+        ("available", c.available.to_string()),
         ("stuck_after_secs", c.stuck_after_secs.to_string()),
         ("open_ports", list(&c.open_ports)),
         ("http.enabled", c.http.enabled.to_string()),

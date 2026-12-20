@@ -43,6 +43,7 @@ fn stack(worktree: &str, sub: &str, branch: &str, processes: Vec<ProcessInfo>) -
         tag: None,
         processes,
         error: None,
+        binding: None,
     }
 }
 

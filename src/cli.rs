@@ -114,7 +114,10 @@ fn state_label(s: &Stack) -> String {
         let (ready, total) = s.ready_count();
         format!("{ready}/{total} ready")
     } else {
-        "stopped".into()
+        match s.binding.as_ref().filter(|b| !b.profiles.is_empty()) {
+            Some(b) => format!("stopped [{}]", b.profiles.join(",")),
+            None => "stopped".into(),
+        }
     }
 }
 
@@ -136,6 +139,8 @@ fn stack_json(s: &Stack) -> serde_json::Value {
         "runtime": s.runtime,
         "error": s.error,
         "processes": s.processes,
+        "from": s.binding.as_ref().and_then(|b| b.from.clone()),
+        "profiles": s.binding.as_ref().map(|b| b.profiles.clone()).unwrap_or_default(),
     })
 }
 
@@ -816,6 +821,7 @@ mod tests {
                 })
                 .collect(),
             error: None,
+            binding: None,
         }
     }
 

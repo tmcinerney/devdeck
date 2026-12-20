@@ -5,10 +5,12 @@ mod config;
 mod demo;
 mod discovery;
 mod health;
+mod launcher;
 mod loglevel;
 mod protocol;
 mod skill;
 mod theme;
+mod trust;
 mod ui;
 
 use std::os::unix::process::CommandExt;
@@ -45,10 +47,11 @@ struct StackArg {
 enum Cmd {
     /// Open the interactive dashboard (the default).
     Ui,
-    /// List stacks: running ones, shared ones, and with --all stopped worktrees.
+    /// List stacks: running ones, shared ones, and with --all every stopped one that
+    /// could be started (folders devenv is allowed in, and other worktrees of running repos).
     Ls {
-        /// Also list stopped worktrees that could be started.
-        #[arg(long, short = 'a')]
+        /// Also list stopped stacks that could be started.
+        #[arg(long, short = 'a', visible_alias = "available")]
         all: bool,
         /// Print JSON.
         #[arg(long)]

@@ -63,6 +63,7 @@ fn app_stack() -> App {
             proc_("storybook", Phase::Stopped, &[("http", 6006)]),
         ],
         error: None,
+        binding: None,
     };
     let key = stack.key();
     app.attached.insert(key.clone(), 0);

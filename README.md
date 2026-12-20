@@ -78,7 +78,7 @@ people. Every listing takes `--json`, and a failed action exits non-zero.
 | Command | Does |
 |---|---|
 | `devdeck` / `devdeck ui` | The dashboard |
-| `devdeck ls [-a]` | Stacks and their state; `-a` adds stopped worktrees |
+| `devdeck ls [-a]` | Stacks and their state; `-a` (`--available`) adds every stopped stack that can be started |
 | `devdeck ps [-s STACK]` | Processes with phase, restarts and ports |
 | `devdeck logs [PROCESS...] [-n 100] [-f] [-g REGEX] [-i] [-v] [-C N] [--json]` | Recent output, filtered; `-f` follows. No process means the whole stack |
 | `devdeck start\|stop\|restart PROCESS...\|-a` | Control processes, or `-a` for every process in the stack; `stop` leaves the stack's manager running |
@@ -110,7 +110,7 @@ devdeck wait --stack shop-login/api && curl localhost:5000/health
 devdeck ps --json | jq '.[] | select(.phase == "gave_up")'
 devdeck logs --stack login --grep 'error|traceback' --ignore-case --context 3
 devdeck logs server --grep 'Booting worker' --follow   # wait for a line
-devdeck ls --all                                # include stopped worktrees
+devdeck ls --available                          # include stopped stacks devdeck can start
 devdeck up shop/api:main --wait             # start one and block until ready
 curl "localhost:$(devdeck port server)/health"
 devdeck events --json | jq 'select(.phase == "gave_up")'
@@ -178,7 +178,7 @@ Vim motions and arrow keys both work, and so does the mouse.
 | `e` | Edit settings (`config.toml`) in `$VISUAL`/`$EDITOR`; they reload when you close it. A file Home Manager manages is read-only, so `e` says to change `programs.devdeck.settings` instead |
 | `O` | Open the process's ports one after another |
 | `W` | Wait until every process in the stack settles, then summarise (`3 ready, 1 gave_up`) |
-| `t` | Show or hide stopped worktrees of the same repos, so `S` can start one |
+| `t` | Show or hide stopped stacks (folders devenv is allowed in, other worktrees of the same repos), so `S` can start one. With nothing running they are always shown |
 | `a` | Open `devenv processes attach` for that stack; Ctrl-C there detaches and returns to the dashboard, leaving the processes running |
 | `?`, `q` | Help, quit (stacks keep running) |
 | Mouse | Click a stack, tab, process or pane to select it; the wheel scrolls logs and moves through lists. Drag over log lines to copy them (whole lines, without the other panes). Hold Shift (Option in some terminals) for the terminal's own selection |
@@ -261,6 +261,7 @@ keep = 10000                                # lines per process kept in memory
 | `devenv` | `DEVDECK_DEVENV` | `devenv` |
 | `notify` | `DEVDECK_NOTIFY` | `true` |
 | `worktrees` | `DEVDECK_WORKTREES` | `true` |
+| `available` | `DEVDECK_AVAILABLE` | `true` |
 | `http.enabled` | `DEVDECK_HTTP` | `true` |
 | `stuck_after_secs`, `open_ports`, `http.*`, `logs.*` | | as above |
 

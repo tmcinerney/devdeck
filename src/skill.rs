@@ -24,8 +24,9 @@ long flag names shown below in commands you write.
 
 ## How to work with it
 
-1. **Find the stack.** `devdeck ls` lists running stacks; `devdeck ls --all` adds stopped
-   worktrees that can be started. A stack's id is its worktree name plus its subfolder,
+1. **Find the stack.** `devdeck ls` lists running stacks; `devdeck ls --available` adds
+   every stopped stack that can be started (each folder `devenv allow` was run in, with
+   its saved profiles, and other worktrees of running repos). A stack's id is its worktree name plus its subfolder,
    such as `shop-login/api`; checkouts that would share an id get `:branch` added.
    `--stack` also accepts the name, the folder, or any unique part of the id (`--stack
    login`). If several match, the error lists them: pick one or ask the user.
@@ -192,6 +193,9 @@ mod tests {
             for a in sub.get_arguments() {
                 if let Some(l) = a.get_long() {
                     known.insert(l.to_string());
+                }
+                for alias in a.get_all_aliases().unwrap_or_default() {
+                    known.insert(alias.to_string());
                 }
             }
         }

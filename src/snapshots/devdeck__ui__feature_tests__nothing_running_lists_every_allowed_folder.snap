@@ -1,0 +1,36 @@
+---
+source: src/ui_feature_tests.rs
+expression: "frame(&launcher(), W, H)"
+---
+ devdeck   0 stacks · 0 ready                                                                        dev@laptop  ? help
+┌ Stacks ──────────────────────────┐┌ api · main · /home/dev/src/shop/api ─────────────────────────────────────────────┐
+│▸○ api                     stopped││Stopped. Press S to start it with `devenv up -d` (profiles: qa). Bound to         │
+│    main                          ││path:/home/dev/envs/shop/api.                                                     │
+│ ○ blog                    stopped│└──────────────────────────────────────────────────────────────────────────────────┘
+│    main                          │┌ Logs ────────────────────────────────────────────────────────────────────────────┐
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+└──────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────────┘
+ r restart  s stop  S start  R restart all  x stop others  o open  / filter  f full logs  A all logs  Y copy logs  c cle
