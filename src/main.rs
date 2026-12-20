@@ -165,6 +165,35 @@ enum Cmd {
         /// Seconds --wait waits for each stack.
         #[arg(long, default_value_t = 120, requires = "wait")]
         timeout: u64,
+        /// Print the devenv command for each stack instead of running it.
+        #[arg(long, conflicts_with = "wait")]
+        dry_run: bool,
+    },
+    /// List the tasks a stack's devenv.nix declares (`devenv tasks list`, cached until
+    /// its devenv files change). Works on stopped stacks.
+    Tasks {
+        #[command(flatten)]
+        stack: StackArg,
+        /// Also list devenv's own tasks and the processes.
+        #[arg(long, short = 'a')]
+        all: bool,
+        /// Ask devenv again instead of using the cached list.
+        #[arg(long)]
+        refresh: bool,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run a task (`devenv tasks run TASK` in the stack's folder); its output prints as
+    /// it comes and the exit status is the task's.
+    Run {
+        /// Task name, as `devdeck tasks` shows it (e.g. `app:build`).
+        task: String,
+        #[command(flatten)]
+        stack: StackArg,
+        /// Print the devenv command instead of running it.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Shut a stack down (`devenv processes down`): its processes and its manager.
     Down {
@@ -172,6 +201,9 @@ enum Cmd {
         stacks: Vec<String>,
         #[command(flatten)]
         stack: StackArg,
+        /// Print the devenv command for each stack instead of running it.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Print a process's port: the one named, or the preferred one (http, https, ui, web).
     Port {
@@ -309,10 +341,35 @@ fn main() -> Result<()> {
         Cmd::Up {
             stacks,
             stack,
+            dry_run: true,
+            ..
+        } => launcher::dry_run(stacks, stack.stack, &["up", "-d"]),
+        Cmd::Up {
+            stacks,
+            stack,
             wait,
             timeout,
+            ..
         } => cli::lifecycle_many(stacks, stack.stack, Action::Up, wait.then_some(timeout)),
-        Cmd::Down { stacks, stack } => cli::lifecycle_many(stacks, stack.stack, Action::Down, None),
+        Cmd::Tasks {
+            stack,
+            all,
+            refresh,
+            json,
+        } => launcher::list_cmd(stack.stack.as_deref(), all, refresh, json),
+        Cmd::Run {
+            task,
+            stack,
+            dry_run,
+        } => launcher::run_cmd(stack.stack.as_deref(), &task, dry_run),
+        Cmd::Down {
+            stacks,
+            stack,
+            dry_run: true,
+        } => launcher::dry_run(stacks, stack.stack, &["processes", "down"]),
+        Cmd::Down { stacks, stack, .. } => {
+            cli::lifecycle_many(stacks, stack.stack, Action::Down, None)
+        }
         Cmd::Port {
             process,
             name,

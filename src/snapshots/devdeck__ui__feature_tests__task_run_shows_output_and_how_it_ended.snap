@@ -1,0 +1,28 @@
+---
+source: src/ui_feature_tests.rs
+expression: "frame(&app, 80, 24)"
+---
+ devdeck   0 stacks · 0 ready                                dev@laptop  ? help
+  api  ○blog
+┌ ┌ Tasks · api ─────────────────────────────────────────────────────────────┐─┐
+│S│▸ shop:seed  Load sample data                                             │ │
+│p│✕ shop:seed failed (exit status: 2) after 1.5s                            │ │
+└─│• Running shop:seed                                                       │─┘
+┌ │loaded 42 rows                                                            │─┐
+│ │✓ Running shop:seed in 1.20s                                              │ │
+│ │                                                                          │ │
+│ │                                                                          │ │
+│ │                                                                          │ │
+│ │                                                                          │ │
+│ │                                                                          │ │
+│ │                                                                          │ │
+│ │                                                                          │ │
+│ │                                                                          │ │
+│ │                                                                          │ │
+│ │                                                                          │ │
+│ │                                                                          │ │
+│ │                                                                          │ │
+│ │                                                                          │ │
+│ └──────────────────────────────────────────────────────────────────────────┘ │
+└──────────────────────────────────────────────────────────────────────────────┘
+ enter run  j/k move  r re-read  a all tasks  esc close

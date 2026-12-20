@@ -1,0 +1,401 @@
+//! Overlays that sit over the dashboard: the task runner (`b`). Each keeps its own
+//! state in `App::panel` and takes every key while open; Esc or q closes it and the
+//! dashboard is as it was.
+
+use super::*;
+use crate::launcher::{self, Task};
+use std::process::{Command, Stdio};
+
+/// The open overlay.
+pub(super) enum Panel {
+    Tasks(Tasks),
+}
+
+pub(super) enum PanelMsg {
+    /// A stack's task list arrived (or failed): stack key, request generation.
+    List(PathBuf, u64, Result<Vec<Task>, String>),
+    /// A line of a running task's output, by run generation.
+    Line(u64, String),
+    /// A task finished: run generation, stack id, task, success, how it ended, duration.
+    Done(u64, String, String, bool, String, Duration),
+}
+
+pub(super) struct Tasks {
+    pub(super) key: PathBuf,
+    pub(super) root: PathBuf,
+    pub(super) id: String,
+    pub(super) binding: Option<crate::trust::Binding>,
+    /// None while devenv is asked.
+    pub(super) list: Option<Result<Vec<Task>, String>>,
+    /// devenv's own tasks and processes too (`a`).
+    pub(super) all: bool,
+    pub(super) sel: usize,
+    pub(super) request: u64,
+    pub(super) run: Option<Run>,
+}
+
+pub(super) struct Run {
+    pub(super) generation: u64,
+    pub(super) task: String,
+    pub(super) lines: VecDeque<String>,
+    pub(super) started: Instant,
+    /// Success, how it ended, how long it took.
+    pub(super) done: Option<(bool, String, Duration)>,
+}
+
+/// Output lines a run keeps.
+const RUN_KEEP: usize = 2000;
+
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_generation() -> u64 {
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Tasks {
+    fn shown(&self) -> Vec<&Task> {
+        match &self.list {
+            Some(Ok(t)) => t.iter().filter(|t| self.all || t.is_user_task()).collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// The footer while an overlay is open.
+pub(super) fn hints(p: &Panel) -> Vec<(&'static str, String)> {
+    let h = |k: &'static str, v: &str| (k, v.to_string());
+    match p {
+        Panel::Tasks(t) => {
+            let mut out = Vec::new();
+            if !t.shown().is_empty() {
+                out.push(h("enter", "run"));
+                out.push(h("j/k", "move"));
+            }
+            out.push(h("r", "re-read"));
+            out.push(h("a", if t.all { "declared only" } else { "all tasks" }));
+            out.push(h("esc", "close"));
+            out
+        }
+    }
+}
+
+impl App {
+    /// `b`: the selected stack's tasks. Listing evaluates the stack's config (seconds),
+    /// so it happens on a thread and is cached until the devenv files change.
+    pub(super) fn open_tasks(&mut self) {
+        let Some(s) = self.stack() else { return };
+        if s.orphan {
+            return self.set_status("this stack's folder is gone, so it has no tasks", true);
+        }
+        let mut t = Tasks {
+            key: s.key(),
+            root: s.root.clone(),
+            id: s.id(),
+            binding: s.binding.clone(),
+            list: None,
+            all: false,
+            sel: 0,
+            request: 0,
+            run: None,
+        };
+        self.request_tasks(&mut t, false);
+        self.panel = Some(Panel::Tasks(t));
+    }
+
+    fn request_tasks(&self, t: &mut Tasks, refresh: bool) {
+        t.request = next_generation();
+        t.list = None;
+        let (tx, key, root, binding, generation) = (
+            self.tx.clone(),
+            t.key.clone(),
+            t.root.clone(),
+            t.binding.clone(),
+            t.request,
+        );
+        thread::spawn(move || {
+            let result = if cfg!(test) {
+                Err("not in tests".to_string())
+            } else {
+                launcher::tasks(&root, binding.as_ref(), refresh).map_err(|e| format!("{e:#}"))
+            };
+            let _ = tx.send(Msg::Panel(PanelMsg::List(key, generation, result)));
+        });
+    }
+
+    pub(super) fn panel_msg(&mut self, msg: PanelMsg) {
+        let tasks = match &mut self.panel {
+            Some(Panel::Tasks(t)) => Some(t),
+            _ => None,
+        };
+        match msg {
+            PanelMsg::List(key, generation, result) => {
+                if let Some(t) = tasks.filter(|t| t.key == key && t.request == generation) {
+                    t.list = Some(result);
+                    t.sel = 0;
+                }
+            }
+            PanelMsg::Line(generation, line) => {
+                if let Some(run) = tasks
+                    .and_then(|t| t.run.as_mut())
+                    .filter(|r| r.generation == generation)
+                {
+                    if run.lines.len() >= RUN_KEEP {
+                        run.lines.pop_front();
+                    }
+                    run.lines.push_back(line);
+                }
+            }
+            PanelMsg::Done(generation, id, task, ok, how, took) => {
+                let shown = tasks
+                    .and_then(|t| t.run.as_mut())
+                    .filter(|r| r.generation == generation);
+                let text = format!(
+                    "{id}: {task} {} {}",
+                    if ok { "done in" } else { "failed after" },
+                    launcher::elapsed(took)
+                );
+                match shown {
+                    Some(run) => run.done = Some((ok, how, took)),
+                    // Closed while it ran: say how it ended.
+                    None => {
+                        actions::notify(&text);
+                        self.set_status(text, !ok);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn panel_key(&mut self, key: KeyEvent) -> Option<Exit> {
+        let Some(Panel::Tasks(mut t)) = self.panel.take() else {
+            return None;
+        };
+        let n = t.shown().len();
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('b') => return None,
+            KeyCode::Down | KeyCode::Char('j') if n > 0 => t.sel = (t.sel + 1).min(n - 1),
+            KeyCode::Up | KeyCode::Char('k') => t.sel = t.sel.saturating_sub(1),
+            KeyCode::Char('r') if t.run.as_ref().is_none_or(|r| r.done.is_some()) => {
+                self.request_tasks(&mut t, true)
+            }
+            KeyCode::Char('a') => {
+                t.all = !t.all;
+                t.sel = 0;
+            }
+            KeyCode::Enter => {
+                if t.run.as_ref().is_some_and(|r| r.done.is_none()) {
+                    self.set_status("a task is already running here; wait for it", true);
+                } else if let Some(task) = t.shown().get(t.sel).map(|t| t.name.clone()) {
+                    t.run = Some(self.start_task(&t, task));
+                }
+            }
+            _ => {}
+        }
+        self.panel = Some(Panel::Tasks(t));
+        None
+    }
+
+    /// Run `devenv tasks run TASK` in the stack's folder on threads, streaming its
+    /// output. It runs in its own process group with no terminal, so keys and Ctrl-C in
+    /// devdeck never reach it.
+    fn start_task(&self, t: &Tasks, task: String) -> Run {
+        let generation = next_generation();
+        let run = Run {
+            generation,
+            task: task.clone(),
+            lines: VecDeque::new(),
+            started: Instant::now(),
+            done: None,
+        };
+        if cfg!(test) {
+            return run;
+        }
+        let argv = launcher::run_argv(&task);
+        let (tx, root, id) = (self.tx.clone(), t.root.clone(), t.id.clone());
+        thread::spawn(move || {
+            use std::io::BufRead;
+            use std::os::unix::process::CommandExt;
+            let started = Instant::now();
+            let line = move |l: String| Msg::Panel(PanelMsg::Line(generation, l));
+            let child = Command::new(&argv[0])
+                .args(&argv[1..])
+                .current_dir(&root)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .process_group(0)
+                .spawn();
+            let mut child = match child {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = tx.send(Msg::Panel(PanelMsg::Done(
+                        generation,
+                        id,
+                        task,
+                        false,
+                        format!("couldn't start devenv: {e}"),
+                        started.elapsed(),
+                    )));
+                    return;
+                }
+            };
+            let readers: Vec<_> = [
+                child
+                    .stdout
+                    .take()
+                    .map(|o| Box::new(o) as Box<dyn std::io::Read + Send>),
+                child
+                    .stderr
+                    .take()
+                    .map(|e| Box::new(e) as Box<dyn std::io::Read + Send>),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|r| {
+                let tx = tx.clone();
+                thread::spawn(move || {
+                    for l in std::io::BufReader::new(r).lines().map_while(Result::ok) {
+                        if tx.send(line(launcher::strip_ansi(&l))).is_err() {
+                            return;
+                        }
+                    }
+                })
+            })
+            .collect();
+            for r in readers {
+                let _ = r.join();
+            }
+            let (ok, how) = match child.wait() {
+                Ok(s) if s.success() => (true, "done".to_string()),
+                Ok(s) => (false, format!("failed ({s})")),
+                Err(e) => (false, format!("failed: {e}")),
+            };
+            let _ = tx.send(Msg::Panel(PanelMsg::Done(
+                generation,
+                id,
+                task,
+                ok,
+                how,
+                started.elapsed(),
+            )));
+        });
+        run
+    }
+
+    pub(super) fn draw_panel(&self, f: &mut Frame, area: Rect) {
+        match &self.panel {
+            Some(Panel::Tasks(t)) => self.draw_tasks(f, area, t),
+            None => {}
+        }
+    }
+
+    fn draw_tasks(&self, f: &mut Frame, area: Rect, t: &Tasks) {
+        let th = &self.theme;
+        let w = area.width.saturating_sub(4).min(110);
+        let h = area.height.saturating_sub(2);
+        let rect = centered(area, w, h);
+        f.render_widget(Clear, rect);
+        let block = Block::bordered()
+            .title(Span::styled(
+                format!(" Tasks · {} ", t.id),
+                th.bold(th.focus),
+            ))
+            .border_style(th.fg(th.focus));
+        let inner = block.inner(rect);
+        f.render_widget(block, rect);
+        let width = inner.width as usize;
+
+        let mut list: Vec<Line> = Vec::new();
+        match &t.list {
+            None => list.push(Line::styled(
+                "Asking devenv for the tasks (it evaluates the config: a few seconds the first time) ...",
+                th.muted(),
+            )),
+            Some(Err(e)) => {
+                list.push(Line::styled(format!("✕ {e}"), th.fg(th.error)));
+                list.push(Line::styled("r tries again.", th.muted()));
+            }
+            Some(Ok(_)) if t.shown().is_empty() => list.push(Line::styled(
+                if t.all {
+                    "devenv lists no tasks here."
+                } else {
+                    "This stack's devenv.nix declares no tasks. a lists devenv's own."
+                },
+                th.muted(),
+            )),
+            Some(Ok(_)) => {
+                let shown = t.shown();
+                let nw = shown.iter().map(|t| t.name.len()).max().unwrap_or(0).min(40);
+                for (i, task) in shown.iter().enumerate() {
+                    let sel = i == t.sel;
+                    let mark = if sel { "▸ " } else { "  " };
+                    let name = format!("{mark}{:<nw$}  ", task.name);
+                    let desc = truncate(&task.description, width.saturating_sub(name.len()));
+                    let style = if sel {
+                        th.bold(th.focus)
+                    } else {
+                        Style::new().fg(th.text)
+                    };
+                    list.push(Line::from(vec![
+                        Span::styled(name, style),
+                        Span::styled(desc, th.muted()),
+                    ]));
+                }
+            }
+        }
+
+        let Some(run) = &t.run else {
+            f.render_widget(Paragraph::new(list), inner);
+            return;
+        };
+        let list_h = (list.len() as u16).min(inner.height / 3).max(1);
+        let [top, rule, out] = Layout::vertical([
+            Constraint::Length(list_h),
+            Constraint::Length(1),
+            Constraint::Min(1),
+        ])
+        .areas(inner);
+        // Keep the selection on screen.
+        let skip = t.sel.saturating_sub(list_h as usize - 1);
+        f.render_widget(
+            Paragraph::new(list.into_iter().skip(skip).collect::<Vec<_>>()),
+            top,
+        );
+        let (glyph, text, colour) = match &run.done {
+            None => (
+                "◐",
+                format!(
+                    "{} running {}",
+                    run.task,
+                    launcher::elapsed(run.started.elapsed())
+                ),
+                th.attention,
+            ),
+            Some((true, _, took)) => (
+                "✓",
+                format!("{} done in {}", run.task, launcher::elapsed(*took)),
+                th.success,
+            ),
+            Some((false, how, took)) => (
+                "✕",
+                format!("{} {how} after {}", run.task, launcher::elapsed(*took)),
+                th.error,
+            ),
+        };
+        f.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled(format!("{glyph} "), th.bold(colour)),
+                Span::styled(truncate(&text, width.saturating_sub(2)), th.bold(colour)),
+            ])),
+            rule,
+        );
+        let rows = out.height as usize;
+        let lines: Vec<Line> = run
+            .lines
+            .iter()
+            .skip(run.lines.len().saturating_sub(rows))
+            .map(|l| Line::raw(truncate(l, width)))
+            .collect();
+        f.render_widget(Paragraph::new(lines), out);
+    }
+}

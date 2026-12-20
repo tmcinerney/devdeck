@@ -70,6 +70,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("y", "copy the process's URL"),
             ("W", "wait until every process settles"),
             ("a", "devenv processes attach (Ctrl-C returns)"),
+            ("b", "the stack's tasks: list and run them"),
         ],
     ),
     (
@@ -131,6 +132,8 @@ enum Msg {
     Http(Vec<(HttpKey, Http)>),
     /// An action finished: its in-flight id, description and result.
     ActionDone(String, String, Result<String, String>),
+    /// For the open overlay (see `panels`).
+    Panel(panels::PanelMsg),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -348,6 +351,8 @@ struct App {
     host: String,
     hits: RefCell<Hits>,
     tx: SyncSender<Msg>,
+    /// An overlay such as the task runner, which takes every key while open.
+    panel: Option<panels::Panel>,
 }
 
 pub fn run(mode: Mode) -> Result<Exit> {
@@ -876,6 +881,7 @@ impl App {
             host: hostname(),
             hits: RefCell::new(Hits::default()),
             tx,
+            panel: None,
         }
     }
 
@@ -1139,6 +1145,7 @@ impl App {
                 self.http_running = false;
                 self.http = results.into_iter().collect();
             }
+            Msg::Panel(m) => self.panel_msg(m),
             Msg::ActionDone(id, what, res) => {
                 self.inflight.remove(&id);
                 self.pending = self.pending.saturating_sub(1);
@@ -1239,6 +1246,9 @@ impl App {
                 }
             }
             return None;
+        }
+        if self.panel.is_some() {
+            return self.panel_key(key);
         }
         if self.mode == Mode::Picker {
             return self.picker_key(key);
@@ -1377,6 +1387,7 @@ impl App {
                 self.copy_logs(false)
             }
             KeyCode::Char('t') => self.toggle_dormant(),
+            KeyCode::Char('b') => self.open_tasks(),
             KeyCode::Char('O') => self.open_next_port(),
             KeyCode::Char('?') => self.help = true,
             // Panes sit left to right (stacks, processes, logs): h/l and the arrows
@@ -1426,7 +1437,7 @@ impl App {
     }
 
     fn handle_mouse(&mut self, m: MouseEvent) -> Option<Exit> {
-        if self.confirm.is_some() || self.help {
+        if self.confirm.is_some() || self.help || self.panel.is_some() {
             return None;
         }
         let (x, y) = (m.column, m.row);
@@ -2111,6 +2122,9 @@ impl App {
         if self.typing.is_some() {
             return h;
         }
+        if let Some(p) = &self.panel {
+            return panels::hints(p);
+        }
         if self.mode == Mode::Picker {
             add("enter", "attach");
             add("j/k", "move");
@@ -2183,6 +2197,7 @@ impl App {
             add("R", "restart all");
             add("x", "stop others");
             add("D", "down");
+            add("b", "tasks");
         }
         h.retain(|(k, _)| {
             let c = k.chars().next().unwrap_or(' ');
@@ -2238,6 +2253,9 @@ impl App {
             self.draw_right(f, rest);
         }
 
+        if self.panel.is_some() {
+            self.draw_panel(f, body);
+        }
         if let Some(c) = &self.confirm {
             self.draw_confirm(f, area, c);
         } else if self.help {
@@ -2315,7 +2333,7 @@ impl App {
             .as_ref()
             .filter(|(at, _, _)| at.elapsed() < Duration::from_secs(6))
             .map(|(_, text, err)| (text.clone(), *err));
-        let overlay = self.help || self.confirm.is_some();
+        let overlay = self.help || self.confirm.is_some() || self.panel.is_some();
         let line = footer_line(
             &self.hints(),
             !overlay,
@@ -3250,6 +3268,9 @@ pub fn strip_ansi(s: &str) -> String {
     }
     out
 }
+
+#[path = "ui_panels.rs"]
+mod panels;
 
 #[cfg(test)]
 #[path = "ui_feature_tests.rs"]

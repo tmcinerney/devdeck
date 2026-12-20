@@ -23,6 +23,7 @@ expression: "frame(&app, W, 50)"
 │                         │   y              copy the process's URL                          │                         │
 │                         │   W              wait until every process settles                │                         │
 │                         │   a              devenv processes attach (Ctrl-C returns)        │                         │
+│                         │   b              the stack's tasks: list and run them            │                         │
 │                         │                                                                  │                         │
 │                         │ Logs                                                             │                         │
 │                         │   j k            highlight a line; stops following until G       │                         │
@@ -49,6 +50,5 @@ expression: "frame(&app, W, 50)"
 │                         │   e              edit settings (config.toml) in $EDITOR          │                         │
 │                         │   ?              this help                                       │                         │
 │                         │   q  esc         quit (stacks keep running)                      │                         │
-│                         │                                                                  │                         │
-└─────────────────────────└─────────────────────────────────────────────────────── esc close ┘─────────────────────────┘
+└─────────────────────────└────────────────────────────────────────── j/k scroll · esc close ┘─────────────────────────┘
  j/k scroll  any other key close

@@ -131,6 +131,12 @@ fn start(name: &str) -> Tmux {
                echo FAKE-ATTACH-OPEN\n\
                trap 'echo FAKE-ATTACH-CLOSED; exit 130' INT\n\
                while :; do sleep 0.1; done\n\
+             fi\n\
+             if [ \"$1 $2 $3\" = 'tasks list --json' ]; then\n\
+               echo '[{{\"name\":\"app:build\",\"description\":\"Build the app\",\"type\":\"oneshot\",\"hasExec\":true}},{{\"name\":\"devenv:enterShell\",\"type\":\"oneshot\"}}]'\n\
+             fi\n\
+             if [ \"$1 $2\" = 'tasks run' ]; then\n\
+               echo FAKE-TASK-OUTPUT; echo FAKE-TASK-STDERR >&2; exit 0\n\
              fi\n",
             calls = calls.display()
         ),
@@ -147,6 +153,8 @@ fn start(name: &str) -> Tmux {
         ("DEVDECK_WORKTREES", PathBuf::from("0")),
         ("DEVDECK_HTTP", PathBuf::from("0")),
         ("DEVDECK_NOTIFY", PathBuf::from("0")),
+        ("DEVDECK_AVAILABLE", PathBuf::from("0")),
+        ("XDG_CACHE_HOME", root.join("cache")),
         ("TERM", PathBuf::from("xterm-256color")),
     ];
     let env: Vec<String> = env
@@ -263,4 +271,39 @@ fn ctrl_c_on_the_dashboard_quits_without_stopping_anything() {
     assert_eq!(t.flag("alternate_on"), "0");
     assert_eq!(t.flag("cursor_flag"), "1");
     assert_eq!(t.calls(), "", "Ctrl-C ran devenv: {}", t.calls());
+}
+
+#[test]
+fn tasks_list_lazily_run_in_the_overlay_and_esc_returns() {
+    need_tmux!();
+    let t = start("tasks");
+    t.wait_for("shop");
+    assert_eq!(t.calls(), "", "nothing asks devenv before b");
+
+    t.keys(&["b"]);
+    let screen = t.wait_for("Build the app");
+    assert!(
+        !screen.contains("devenv:enterShell"),
+        "devenv's own tasks are hidden:\n{screen}"
+    );
+    t.keys(&["Enter"]);
+    let screen = t.wait_for("app:build done in");
+    assert!(screen.contains("FAKE-TASK-OUTPUT"), "{screen}");
+    assert!(screen.contains("FAKE-TASK-STDERR"), "{screen}");
+
+    t.keys(&["Escape"]);
+    t.wait_for("Stacks");
+    assert!(!t.screen().contains("Tasks · shop"), "the overlay closed");
+
+    // A second b reads the cached list: devenv is asked once.
+    t.keys(&["b"]);
+    t.wait_for("Build the app");
+    t.keys(&["Escape"]);
+    t.keys(&["C-c"]);
+    t.wait_for("DEVDECK-EXIT=0");
+    assert_eq!(
+        t.calls().trim(),
+        "tasks list --json\ntasks run app:build",
+        "devenv calls"
+    );
 }

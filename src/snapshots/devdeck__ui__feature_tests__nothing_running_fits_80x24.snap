@@ -25,4 +25,4 @@ expression: "frame(&launcher(), 80, 24)"
 │                                                                              │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- S start stack  enter logs  x stop others  ? help  q quit
+ S start stack  enter logs  x stop others  b tasks  ? help  q quit

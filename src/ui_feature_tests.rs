@@ -151,3 +151,108 @@ fn allowed_folders_hide_once_something_runs() {
     assert_eq!(app.stacks.len(), 1);
     assert_eq!(app.dormant_count, 1);
 }
+
+fn with_tasks(app: &mut App, names: &[(&str, &str)]) {
+    keys(app, "b");
+    let Some(panels::Panel::Tasks(t)) = &app.panel else {
+        panic!("b opens the task overlay")
+    };
+    let (key, generation) = (t.key.clone(), t.request);
+    let mut list: Vec<crate::launcher::Task> = names
+        .iter()
+        .map(|(n, d)| crate::launcher::Task {
+            name: n.to_string(),
+            description: d.to_string(),
+            kind: "oneshot".into(),
+            after: vec![],
+            before: vec![],
+            has_exec: true,
+        })
+        .collect();
+    list.push(crate::launcher::Task {
+        name: "devenv:enterShell".into(),
+        description: "Runs when entering the shell".into(),
+        kind: "oneshot".into(),
+        after: vec![],
+        before: vec![],
+        has_exec: true,
+    });
+    app.handle_msg(Msg::Panel(panels::PanelMsg::List(
+        key,
+        generation,
+        Ok(list),
+    )));
+}
+
+#[test]
+fn task_overlay_waits_for_devenv_then_lists_declared_tasks() {
+    let mut app = launcher();
+    keys(&mut app, "b");
+    assert!(frame(&app, W, H).contains("Asking devenv for the tasks"));
+    keys(&mut app, "\x1b");
+    with_tasks(
+        &mut app,
+        &[
+            (
+                "shop:build-installer",
+                "Build the installer and print where it landed",
+            ),
+            ("shop:seed", "Load sample data"),
+        ],
+    );
+    keys(&mut app, "j");
+    insta::assert_snapshot!(frame(&app, W, H));
+    keys(&mut app, "a");
+    assert!(
+        frame(&app, W, H).contains("devenv:enterShell"),
+        "a shows devenv's own"
+    );
+}
+
+#[test]
+fn task_run_shows_output_and_how_it_ended() {
+    let mut app = launcher();
+    with_tasks(&mut app, &[("shop:seed", "Load sample data")]);
+    keys(&mut app, "\n");
+    let generation = match &app.panel {
+        Some(panels::Panel::Tasks(t)) => t.run.as_ref().unwrap().generation,
+        _ => panic!("still open"),
+    };
+    for l in [
+        "• Running shop:seed",
+        "loaded 42 rows",
+        "✓ Running shop:seed in 1.20s",
+    ] {
+        app.handle_msg(Msg::Panel(panels::PanelMsg::Line(generation, l.into())));
+    }
+    app.handle_msg(Msg::Panel(panels::PanelMsg::Done(
+        generation,
+        "api".into(),
+        "shop:seed".into(),
+        false,
+        "failed (exit status: 2)".into(),
+        Duration::from_millis(1500),
+    )));
+    insta::assert_snapshot!(frame(&app, 80, 24));
+    // Esc closes it; the dashboard keeps its selection.
+    keys(&mut app, "\x1b");
+    assert!(app.panel.is_none());
+    assert_eq!(app.stack().map(|s| s.name()), Some("api".into()));
+}
+
+#[test]
+fn task_finishing_after_the_overlay_closed_says_so() {
+    let mut app = launcher();
+    with_tasks(&mut app, &[("shop:seed", "Load sample data")]);
+    keys(&mut app, "\n\x1b");
+    app.handle_msg(Msg::Panel(panels::PanelMsg::Done(
+        99,
+        "api".into(),
+        "shop:seed".into(),
+        true,
+        "done".into(),
+        Duration::from_secs(3),
+    )));
+    let status = app.status.as_ref().map(|(_, t, _)| t.clone());
+    assert_eq!(status.as_deref(), Some("api: shop:seed done in 3.0s"));
+}

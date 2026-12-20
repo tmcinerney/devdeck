@@ -44,7 +44,11 @@ long flag names shown below in commands you write.
    `stop`, `start`. `devdeck up STACK --wait` starts a stopped stack and waits until it
    settles; `devdeck down STACK` shuts one down completely. `devdeck wait --stack STACK`
    blocks until everything settles and exits 1 if anything gave up.
-5. **Connect or watch.** `devdeck port PROCESS` prints its port; `devdeck events --json`
+5. **Run a task.** `devdeck tasks --stack STACK` lists what its devenv.nix declares
+   (builds, installers, seeds), stopped or not; `devdeck run TASK --stack STACK` runs
+   one, streaming its output, and exits with its status. `--dry-run` on `run`, `up` and
+   `down` prints the exact devenv command instead, for running it yourself.
+6. **Connect or watch.** `devdeck port PROCESS` prints its port; `devdeck events --json`
    streams phase changes until interrupted.
 
 ## Rules
