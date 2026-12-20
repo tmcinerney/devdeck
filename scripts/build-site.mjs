@@ -38,7 +38,8 @@ function changelog() {
     const h = line.match(/^### (.+)/);
     if (h) group = h[1];
     const item = line.match(/^\* (.+)/);
-    if (item && group) (groups[group] ||= []).push(item[1]
+    // Site-only entries (scope `site`) aren't changes to devdeck itself.
+    if (item && group && !item[1].startsWith('**site:**')) (groups[group] ||= []).push(item[1]
       .replace(/ \(\[[0-9a-f]{7}\]\([^)]*\)\)/g, '').replace(/ \(\[#(\d+)\]\([^)]*\)\)/g, '').replace(/\*\*(.+?):\*\*/, '$1:'));
   }
   const pick = (re) => Object.keys(groups).filter((g) => re.test(g)).flatMap((g) => groups[g]);

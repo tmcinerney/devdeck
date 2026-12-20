@@ -71,3 +71,6 @@ how the dashboard renders is done when all of these hold:
 - **Light and dark both pass.** The axe check, colour contrast included, runs in both
   colour schemes at every size.
 - Nothing deploys unless "Site tests" passes: Site calls it before publishing.
+- **Commit site-only work as `docs(site):`, `test(site):` or `ci(site):`**, never
+  `fix:` or `feat:`, so it neither bumps the version nor lands in devdeck's changelog.
+  (The homepage's release summary also skips any entry scoped `site`.)
