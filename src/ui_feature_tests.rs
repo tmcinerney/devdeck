@@ -291,6 +291,7 @@ fn worktree(
         dirty: false,
         last_commit: Some(crate::worktrees::now() - days * 86_400 - 60),
         stacks: Vec::new(),
+        in_use: false,
     }
 }
 

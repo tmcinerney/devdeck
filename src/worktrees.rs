@@ -42,6 +42,9 @@ pub struct Worktree {
     /// Unix time of the last commit on HEAD.
     pub last_commit: Option<i64>,
     pub stacks: Vec<WorktreeStack>,
+    /// Some process of this user works in this worktree: a stack whose devenv.nix lives
+    /// elsewhere but runs its processes here, a shell, an editor's server.
+    pub in_use: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -60,7 +63,7 @@ impl Worktree {
     /// Days since the last commit, when nothing runs here and that is `IDLE_DAYS` or more.
     pub fn idle_days(&self, now: i64) -> Option<i64> {
         let days = (now - self.last_commit?) / 86_400;
-        (!self.running() && days >= IDLE_DAYS).then_some(days)
+        (!self.running() && !self.in_use && days >= IDLE_DAYS).then_some(days)
     }
 
     /// `+3 −12`, `=` when level with the base, `?` when unknown.
@@ -93,6 +96,9 @@ impl Worktree {
         if self.dirty {
             f.push("changes".into());
         }
+        if self.in_use && !self.running() {
+            f.push("in use".into());
+        }
         f
     }
 }
@@ -121,76 +127,92 @@ fn merged_into(
     base: Option<&str>,
     ahead: Option<usize>,
     behind: Option<usize>,
+    landed: &Landed,
 ) -> bool {
     let Some(base) = base else { return false };
     match (ahead, behind) {
         (Some(0), Some(behind)) => behind > 0,
-        (Some(_), Some(behind)) if behind > 0 => squash_merged(path, base),
+        (Some(_), Some(behind)) if behind > 0 => squash_merged(path, base, landed),
         _ => false,
     }
 }
 
-/// How many of `base`'s recent commits to compare with a branch's diff.
+/// How many of `base`'s recent commits a branch's diff is compared with.
 const SQUASH_LOOKBACK: &str = "500";
 
-fn squash_merged(path: &Path, base: &str) -> bool {
+/// Patch ids of `base`'s recent commits, read once per repo and shared by its worktrees.
+type Landed = std::sync::OnceLock<std::collections::HashSet<String>>;
+
+fn squash_merged(path: &Path, base: &str, landed: &Landed) -> bool {
     let Some(fork) = git(path, &["merge-base", "HEAD", base]) else {
         return false;
     };
-    let patch_ids = |args: &[&str]| -> Vec<String> {
-        let Ok(diff) = Command::new("git")
-            .arg("-C")
-            .arg(path)
-            .args(args)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-        else {
-            return Vec::new();
-        };
-        let Ok(mut child) = Command::new("git")
-            .arg("-C")
-            .arg(path)
-            .args(["patch-id", "--stable"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-        else {
-            return Vec::new();
-        };
-        let mut stdin = child.stdin.take();
-        let writer = std::thread::spawn(move || {
-            if let Some(w) = stdin.as_mut() {
-                let _ = std::io::Write::write_all(w, &diff.stdout);
-            }
-        });
-        let out = child.wait_with_output();
-        let _ = writer.join();
-        out.map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .filter_map(|l| l.split_whitespace().next().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default()
-    };
-    let mine = patch_ids(&["diff", "--no-ext-diff", "--no-color", &fork, "HEAD"]);
+    let mine = patch_ids(
+        path,
+        &["diff", "--no-ext-diff", "--no-color", &fork, "HEAD"],
+    );
     let Some(mine) = mine.first() else {
         return false;
     };
-    let range = format!("{fork}..{base}");
-    patch_ids(&[
-        "log",
-        "-p",
-        "--no-ext-diff",
-        "--no-color",
-        "--no-merges",
-        "--max-count",
-        SQUASH_LOOKBACK,
-        &range,
-    ])
-    .contains(mine)
+    landed
+        .get_or_init(|| {
+            patch_ids(
+                path,
+                &[
+                    "log",
+                    "-p",
+                    "--no-ext-diff",
+                    "--no-color",
+                    "--no-merges",
+                    "--max-count",
+                    SQUASH_LOOKBACK,
+                    base,
+                ],
+            )
+            .into_iter()
+            .collect()
+        })
+        .contains(mine)
+}
+
+/// `git patch-id --stable` over the output of `git <args>` in `dir`.
+fn patch_ids(dir: &Path, args: &[&str]) -> Vec<String> {
+    let Ok(diff) = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return Vec::new();
+    };
+    let Ok(mut child) = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["patch-id", "--stable"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return Vec::new();
+    };
+    let mut stdin = child.stdin.take();
+    let writer = std::thread::spawn(move || {
+        if let Some(w) = stdin.as_mut() {
+            let _ = std::io::Write::write_all(w, &diff.stdout);
+        }
+    });
+    let out = child.wait_with_output();
+    let _ = writer.join();
+    out.map(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter_map(|l| l.split_whitespace().next().map(String::from))
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 /// The branch to compare with: origin's default branch, else origin/main or
@@ -208,7 +230,7 @@ fn base_branch(main: &Path) -> Option<String> {
         .map(String::from)
 }
 
-fn inspect(path: &Path, base: Option<&str>) -> Worktree {
+fn inspect(path: &Path, base: Option<&str>, landed: &Landed) -> Worktree {
     let branch = crate::discovery::git_branch(path);
     let (ahead, behind) = base
         .and_then(|b| {
@@ -237,13 +259,17 @@ fn inspect(path: &Path, base: Option<&str>) -> Worktree {
         git(path, &["--no-optional-locks", "status", "--porcelain"]).is_some_and(|s| !s.is_empty());
     Worktree {
         path: path.to_path_buf(),
-        merged: !is_base && branch.is_some() && !dirty && merged_into(path, base, ahead, behind),
+        merged: !is_base
+            && branch.is_some()
+            && !dirty
+            && merged_into(path, base, ahead, behind, landed),
         dirty,
         last_commit: git(path, &["log", "-1", "--format=%ct"]).and_then(|t| t.parse().ok()),
         branch,
         ahead,
         behind,
         stacks: Vec::new(),
+        in_use: false,
     }
 }
 
@@ -294,11 +320,12 @@ pub fn survey(stacks: &[Stack]) -> Vec<Repo> {
                 // A few git processes at a time, not one per worktree: a repo can have
                 // a hundred.
                 let mut worktrees = Vec::with_capacity(paths.len());
+                let landed = Landed::new();
                 for chunk in paths.chunks(SURVEY_PARALLEL) {
                     std::thread::scope(|scope| {
                         let running: Vec<_> = chunk
                             .iter()
-                            .map(|p| scope.spawn(|| inspect(p, base.as_deref())))
+                            .map(|p| scope.spawn(|| inspect(p, base.as_deref(), &landed)))
                             .collect();
                         worktrees.extend(running.into_iter().filter_map(|h| h.join().ok()));
                     });
@@ -317,7 +344,67 @@ pub fn survey(stacks: &[Stack]) -> Vec<Repo> {
         .collect();
     let mut repos: Vec<Repo> = handles.into_iter().filter_map(|h| h.join().ok()).collect();
     attach_stacks(&mut repos, stacks);
+    mark_in_use(&mut repos, &process_cwds());
     repos
+}
+
+/// Mark each worktree that one of `cwds` is in. The main checkout counts only for a
+/// process in it, not in one of the worktrees nested under it.
+pub fn mark_in_use(repos: &mut [Repo], cwds: &[PathBuf]) {
+    for r in repos.iter_mut() {
+        let roots: Vec<PathBuf> = r
+            .worktrees
+            .iter()
+            .map(|w| std::fs::canonicalize(&w.path).unwrap_or_else(|_| w.path.clone()))
+            .collect();
+        for (i, w) in r.worktrees.iter_mut().enumerate() {
+            w.in_use = cwds.iter().any(|c| {
+                c.starts_with(&roots[i])
+                    && !roots
+                        .iter()
+                        .any(|o| o != &roots[i] && o.starts_with(&roots[i]) && c.starts_with(o))
+            });
+        }
+    }
+}
+
+/// The working folder of every process this user runs, other than devdeck itself.
+/// Linux reads /proc; elsewhere `lsof` lists them. Empty when neither works.
+fn process_cwds() -> Vec<PathBuf> {
+    let me = std::process::id();
+    if let Ok(dir) = std::fs::read_dir("/proc") {
+        return dir
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_str()
+                    .is_some_and(|n| n.parse::<u32>().is_ok_and(|p| p != me))
+            })
+            .filter_map(|e| std::fs::read_link(e.path().join("cwd")).ok())
+            .collect();
+    }
+    // SAFETY: getuid() has no preconditions and cannot fail.
+    let uid = unsafe { libc::getuid() }.to_string();
+    let Ok(out) = Command::new("lsof")
+        .args(["-n", "-P", "-w", "-a", "-u", &uid, "-d", "cwd", "-F", "pn"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return Vec::new();
+    };
+    let mut pid = 0;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            if let Some(p) = l.strip_prefix('p') {
+                pid = p.parse().unwrap_or(0);
+                None
+            } else {
+                l.strip_prefix('n').filter(|_| pid != me).map(PathBuf::from)
+            }
+        })
+        .collect()
 }
 
 /// Put each stack under the worktree that holds it.
@@ -539,6 +626,7 @@ mod tests {
             inspect(
                 &std::fs::canonicalize(tmp.path().join(name)).unwrap(),
                 Some("main"),
+                &Landed::new(),
             )
         };
         let squashed = w("shop-squashed");
@@ -558,5 +646,41 @@ mod tests {
             !w("shop-squashed").merged,
             "uncommitted work is never merged"
         );
+    }
+
+    #[test]
+    fn a_worktree_a_process_works_in_is_in_use_and_never_idle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = tmp.path().join("shop");
+        let nested = main.join(".worktrees/feature");
+        let other = tmp.path().join("shop-old");
+        for d in [&main, &nested, &other] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap();
+        let old = 100 * 86_400;
+        let wt = |p: &Path| Worktree {
+            path: p.to_path_buf(),
+            last_commit: Some(0),
+            ..Default::default()
+        };
+        let mut repos = vec![Repo {
+            name: "shop".into(),
+            main: main.clone(),
+            base: None,
+            worktrees: vec![wt(&main), wt(&nested), wt(&other)],
+        }];
+        // A stack defined elsewhere runs its worker in the nested worktree's py/.
+        mark_in_use(&mut repos, &[canon(&nested).join("py")]);
+        let w = &repos[0].worktrees;
+        assert!(
+            !w[0].in_use,
+            "the main checkout holds it, but the process is in the nested one"
+        );
+        assert!(w[1].in_use);
+        assert_eq!(w[1].flags(old), ["in use"]);
+        assert!(w[1].idle_days(old).is_none());
+        assert!(!w[2].in_use);
+        assert_eq!(w[2].flags(old), ["idle 100d"]);
     }
 }
