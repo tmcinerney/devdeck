@@ -1,5 +1,48 @@
 # Changelog
 
+## [0.6.0](https://github.com/tmcinerney/devdeck/compare/v0.5.0...v0.6.0) (2026-12-20)
+
+
+### Features
+
+* worktrees shows one that a process works in as "in use" ([4d28bba](https://github.com/tmcinerney/devdeck/commit/4d28bba378566d860edbcb893a2410b67fd40c39))
+
+
+### Bug fixes
+
+* a log history too large for one reply is fetched with fewer lines ([4210b64](https://github.com/tmcinerney/devdeck/commit/4210b64749fe61937fd9c61f321621e62a00ad47))
+* a task can be stopped, and quitting devdeck stops a task still running ([02884dc](https://github.com/tmcinerney/devdeck/commit/02884dcf929bb51dde8e61a82a21528ff3be8bfd))
+* attach streams and task output keep flowing while the terminal is lent out ([d9fb206](https://github.com/tmcinerney/devdeck/commit/d9fb20643a8e77d49f043cea75177b90684e40f9))
+* devdeck snapshot never copies to the clipboard ([cb45d3a](https://github.com/tmcinerney/devdeck/commit/cb45d3a3d31c6f841bedf31f7c88024c09b046d3))
+* discovery reads only runtime folders this user owns ([1a9c982](https://github.com/tmcinerney/devdeck/commit/1a9c9821618689239fe156390ae0771485d3957f))
+* down needs the stack named outright; restart-all skips never-started processes ([7b1ee8b](https://github.com/tmcinerney/devdeck/commit/7b1ee8b0fc81f4e20687416ae47d4de03b465b5c))
+* down, up and attach refuse a stack whose folder runs a second profile ([fc5b55a](https://github.com/tmcinerney/devdeck/commit/fc5b55a8c35dc306601b43fb8df563bb857b27ec))
+* running a task takes two presses of Enter ([e75a123](https://github.com/tmcinerney/devdeck/commit/e75a123f4b5eee9b110c58839a477b39547b6476))
+* say when devenv is missing or too old, and where devdeck looked ([37f5e5f](https://github.com/tmcinerney/devdeck/commit/37f5e5f3300012a883eead9a7d9f8a0bc4656361))
+* **site:** frames fit iPhone portrait and landscape ([84bdf31](https://github.com/tmcinerney/devdeck/commit/84bdf313b374a6520615f298c7b874ebe59223f8))
+* **site:** frames shrink to fit where the browser rounds glyph widths ([cdf9239](https://github.com/tmcinerney/devdeck/commit/cdf9239dee0d5d63e8cc833500b0f49c3d37db63))
+* **site:** light theme meets 4.5:1 contrast for links, captions and code ([1267070](https://github.com/tmcinerney/devdeck/commit/126707036739c14b30a343484370ec5868194bbb))
+* **site:** preload the frame font so frames never lay out in a fallback ([abcec2a](https://github.com/tmcinerney/devdeck/commit/abcec2a58ecbebb694a818d14d6fb12193b92b8f))
+* **site:** step frame text down where the browser snaps glyphs to whole pixels ([b26fc20](https://github.com/tmcinerney/devdeck/commit/b26fc201a8939c10f980177c49c440f0e16bcaca))
+* **site:** stop mobile text autosizing from widening the frames ([e2532d3](https://github.com/tmcinerney/devdeck/commit/e2532d3d468b240eeaedeb02c913af63fc27213f))
+* the HTTP check and port probe also try ::1 ([86d8f3b](https://github.com/tmcinerney/devdeck/commit/86d8f3b906a5984a2306c269113a54bd51459516))
+* the merged flag no longer marks new branches and now sees squash merges ([df49699](https://github.com/tmcinerney/devdeck/commit/df4969993d58d5dc6d754eb75bc0d6401f699ddd))
+* the worktree survey never takes git's index lock, and runs a few gits at a time ([ae47f5b](https://github.com/tmcinerney/devdeck/commit/ae47f5bc96b0c3add1a9a0034a762b6ffa6b6503))
+* up and down return when the command exits, not when its daemon does ([69b0048](https://github.com/tmcinerney/devdeck/commit/69b00485f7282f8b7afe1b31d7151f1789291326))
+
+
+### Performance
+
+* an idle dashboard no longer redraws its whole log history every 150 ms ([0256da1](https://github.com/tmcinerney/devdeck/commit/0256da1e7e69975fe4a4440ed02120f243fb3690))
+
+
+### Documentation
+
+* link the product site from the README ([c7ad6e0](https://github.com/tmcinerney/devdeck/commit/c7ad6e09123eb37124d0fbc85126d8220bbebc0b))
+* name the in-use worktree flag in the README, help and skill ([eeb2b6f](https://github.com/tmcinerney/devdeck/commit/eeb2b6f825ace17da68d6cb61016ac5acc7031f9))
+* **site:** show only the latest release's highlights on the homepage ([be9d1e1](https://github.com/tmcinerney/devdeck/commit/be9d1e1a7f86a24cd576f2c79d34bae46270e668))
+* **site:** try it with `devdeck demo` ([5c83af4](https://github.com/tmcinerney/devdeck/commit/5c83af478c4dd6642911cc3e337eab5b549f781f))
+
 ## [0.5.0](https://github.com/tmcinerney/devdeck/compare/v0.4.0...v0.5.0) (2026-12-20)
 
 
