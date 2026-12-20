@@ -363,22 +363,16 @@ fn add_stopped_worktrees(by_key: &mut BTreeMap<PathBuf, Stack>) {
             .strip_prefix(wt)
             .unwrap_or(Path::new(""))
             .to_path_buf();
-        let Ok(out) = std::process::Command::new("git")
-            .args(["worktree", "list", "--porcelain"])
-            .current_dir(wt)
-            .stderr(std::process::Stdio::null())
-            .output()
-        else {
+        // Visit each repo once per subfolder, telling repos apart without running git.
+        let Some(repo) = common_git_dir(wt) else {
             continue;
         };
-        let text = String::from_utf8_lossy(&out.stdout).into_owned();
-        // The first entry is the main checkout; use it to visit each repo once per subfolder.
-        let Some(main) = worktree_paths(&text).into_iter().next() else {
-            continue;
-        };
-        if !seen_repos.insert((main, rel.clone())) {
+        if !seen_repos.insert((repo, rel.clone())) {
             continue;
         }
+        let Some(text) = worktree_list(wt) else {
+            continue;
+        };
         for path in worktree_paths(&text) {
             candidates.push(path.join(&rel));
         }
@@ -504,22 +498,69 @@ pub fn git_root(start: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// A checkout's own git directory: `.git` itself, or for a linked worktree the folder
+/// its `.git` file points at.
+fn git_dir(worktree: &Path) -> Option<PathBuf> {
+    let dot_git = worktree.join(".git");
+    if !dot_git.is_file() {
+        return Some(dot_git);
+    }
+    let text = fs::read_to_string(&dot_git).ok()?;
+    let dir = PathBuf::from(text.trim().strip_prefix("gitdir:")?.trim());
+    Some(if dir.is_absolute() {
+        dir
+    } else {
+        worktree.join(dir)
+    })
+}
+
+/// The repository's shared git directory, the same for every worktree of a repo:
+/// `<main>/.git` for a linked worktree's `<main>/.git/worktrees/<name>`. Read from
+/// files, so telling repos apart costs no subprocess.
+fn common_git_dir(worktree: &Path) -> Option<PathBuf> {
+    let dir = git_dir(worktree)?;
+    if let Ok(common) = fs::read_to_string(dir.join("commondir")) {
+        let common = PathBuf::from(common.trim());
+        let common = if common.is_absolute() {
+            common
+        } else {
+            dir.join(common)
+        };
+        return Some(fs::canonicalize(&common).unwrap_or(common));
+    }
+    Some(fs::canonicalize(&dir).unwrap_or(dir))
+}
+
+/// `git worktree list --porcelain` per repository, kept for a few discovery passes:
+/// worktrees come and go far less often than the dashboard refreshes.
+fn worktree_list(worktree: &Path) -> Option<String> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    const KEEP: Duration = Duration::from_secs(10);
+    static CACHE: Mutex<BTreeMap<PathBuf, (Instant, String)>> = Mutex::new(BTreeMap::new());
+    let repo = common_git_dir(worktree)?;
+    if let Some((at, text)) = CACHE.lock().ok()?.get(&repo)
+        && at.elapsed() < KEEP
+    {
+        return Some(text.clone());
+    }
+    let out = std::process::Command::new("git")
+        .args(["worktree", "list", "--porcelain"])
+        .current_dir(worktree)
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    CACHE
+        .lock()
+        .ok()?
+        .insert(repo, (Instant::now(), text.clone()));
+    Some(text)
+}
+
 /// The branch a checkout or linked worktree has checked out, read from its HEAD file.
 pub fn git_branch(worktree: &Path) -> Option<String> {
-    let dot_git = worktree.join(".git");
-    let git_dir = if dot_git.is_file() {
-        let text = fs::read_to_string(&dot_git).ok()?;
-        let dir = text.trim().strip_prefix("gitdir:")?.trim();
-        let dir = PathBuf::from(dir);
-        if dir.is_absolute() {
-            dir
-        } else {
-            worktree.join(dir)
-        }
-    } else {
-        dot_git
-    };
-    let head = fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let head = fs::read_to_string(git_dir(worktree)?.join("HEAD")).ok()?;
     match head.trim().strip_prefix("ref: refs/heads/") {
         Some(branch) => Some(branch.to_string()),
         None => Some(head.trim().chars().take(8).collect()),
@@ -704,5 +745,24 @@ mod tests {
         fs::write(wt.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
         assert_eq!(git_root(&wt.join("py")).unwrap(), wt);
         assert_eq!(git_branch(&wt).as_deref(), Some("feature-x"));
+    }
+
+    #[test]
+    fn worktrees_of_one_repo_share_a_common_git_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = tmp.path().join("repo");
+        fs::create_dir_all(main.join(".git/worktrees/wt")).unwrap();
+        fs::write(main.join(".git/worktrees/wt/commondir"), "../..\n").unwrap();
+        let wt = tmp.path().join("wt");
+        fs::create_dir_all(&wt).unwrap();
+        fs::write(
+            wt.join(".git"),
+            format!("gitdir: {}\n", main.join(".git/worktrees/wt").display()),
+        )
+        .unwrap();
+        let other = tmp.path().join("other");
+        fs::create_dir_all(other.join(".git")).unwrap();
+        assert_eq!(common_git_dir(&wt), common_git_dir(&main));
+        assert_ne!(common_git_dir(&other), common_git_dir(&main));
     }
 }

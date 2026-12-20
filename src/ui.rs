@@ -3395,13 +3395,33 @@ pub fn strip_ansi(s: &str) -> String {
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '\x1b' {
-            if chars.peek() == Some(&'[') {
-                chars.next();
-                for c in chars.by_ref() {
-                    if c.is_ascii_alphabetic() {
-                        break;
+            match chars.next() {
+                // CSI (colours, cursor moves): parameters, then one final byte in @..~.
+                Some('[') => {
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
                     }
                 }
+                // OSC (hyperlinks, window titles) and the other string sequences run to
+                // BEL or ST (ESC \); their payload is not text to show.
+                Some(']' | 'P' | 'X' | '^' | '_') => {
+                    while let Some(c) = chars.next() {
+                        if c == '\x07' {
+                            break;
+                        }
+                        if c == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                // Character set selection takes one more byte.
+                Some('(' | ')' | '*' | '+') => {
+                    chars.next();
+                }
+                _ => {}
             }
             continue;
         }
@@ -3767,6 +3787,13 @@ mod tests {
     #[test]
     fn strips_ansi_colours() {
         assert_eq!(strip_ansi("\x1b[32mready\x1b[0m now"), "ready now");
+        // A hyperlink (OSC 8, ended by ST) keeps its text, not its URL.
+        assert_eq!(
+            strip_ansi("see \x1b]8;;https://example.com\x1b\\docs\x1b]8;;\x1b\\ now"),
+            "see docs now"
+        );
+        // A title change ended by BEL, a CSI ending in ~, a charset switch.
+        assert_eq!(strip_ansi("\x1b]0;my title\x07a\x1b[3~b\x1b(Bc"), "abc");
     }
 
     #[test]
