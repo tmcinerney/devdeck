@@ -235,11 +235,21 @@ pub fn list(socket: &Path) -> Result<Vec<ProcessInfo>> {
 
 /// The last `lines` lines of a process's stdout and stderr, as the manager keeps them.
 pub fn logs(socket: &Path, name: &str, lines: usize) -> Result<(String, String)> {
-    let line = request(
-        socket,
-        &serde_json::json!({"command": "logs", "name": name, "lines": lines}),
-        Duration::from_secs(5),
-    )?;
+    let mut lines = lines;
+    let line = loop {
+        let line = request(
+            socket,
+            &serde_json::json!({"command": "logs", "name": name, "lines": lines}),
+            Duration::from_secs(5),
+        )?;
+        // A reply cut off at MAX_REPLY is no JSON at all: ask for fewer lines rather
+        // than lose the whole history (long lines, or a large `lines`).
+        if !line.ends_with('\n') && line.len() as u64 >= MAX_REPLY && lines > 1 {
+            lines /= 2;
+            continue;
+        }
+        break line;
+    };
     match serde_json::from_str::<Response>(&line).context("parse logs reply")? {
         Response::ProcessLogs { stdout, stderr } => Ok((stdout, stderr)),
         Response::Error { message } => bail!("{message}"),
@@ -490,6 +500,32 @@ mod tests {
         assert_eq!(got.len(), 2, "{got:?} skipped {}", events.skipped);
         assert!(matches!(&got[1], AttachEvent::Log { line, .. } if line == "after"));
         assert_eq!(events.skipped, 2);
+    }
+
+    #[test]
+    fn a_log_reply_too_large_to_read_asks_again_for_fewer_lines() {
+        use std::os::unix::net::UnixListener;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        std::thread::spawn(move || {
+            for c in listener.incoming() {
+                let mut c = c.unwrap();
+                let mut req = String::new();
+                BufReader::new(c.try_clone().unwrap())
+                    .read_line(&mut req)
+                    .unwrap();
+                let asked: serde_json::Value = serde_json::from_str(&req).unwrap();
+                let n = asked["lines"].as_u64().unwrap() as usize;
+                // Each line is 1 KiB, so 10,000 lines overrun MAX_REPLY.
+                let body = vec!["x".repeat(1023); n].join("\n");
+                let reply = serde_json::json!({"status": "process_logs", "stdout": body});
+                let _ = c.write_all(format!("{reply}\n").as_bytes());
+            }
+        });
+        let (stdout, _) = logs(&path, "web", 10_000).unwrap();
+        let got = stdout.lines().count();
+        assert!(got > 1000 && got < 10_000, "{got} lines");
     }
 
     #[test]
