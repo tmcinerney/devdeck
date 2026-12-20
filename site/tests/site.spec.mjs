@@ -42,7 +42,7 @@ test('every dashboard frame fits its box at a legible size', async ({ page }) =>
   await page.evaluate(() => document.querySelectorAll('.tour .step').forEach((s) => (s.hidden = false)));
   // Measure with both weights of the frame font in place, never a fallback.
   await page.evaluate(() => Promise.all(['400', '700'].map((w) => document.fonts.load(`${w} 12px "JetBrains Mono"`))));
-  // Let layout settle for the frames that just appeared.
+  // Let the page's fit-to-box step run for the frames that just appeared.
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   await page.evaluate(() => {
     window.wideGlyphs = (pre) => {

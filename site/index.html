@@ -64,7 +64,7 @@ nav a:hover{color:var(--head)}
 
 /* terminal frames: the build fills them with `devdeck snapshot --demo --html` */
 .frame{border:1px solid #313244;border-radius:6px;background:#1e1e2e;color-scheme:dark;container-type:inline-size;overflow:hidden}
-pre.term{-webkit-text-size-adjust:none;text-size-adjust:none;margin:0;padding:1.2cqi 1.4cqi;color:#cdd6f4;font:400 calc(97cqi / 124 / .6) / 1.32 var(--mono);white-space:pre}
+pre.term{margin:0;padding:1.2cqi 1.4cqi;color:#cdd6f4;font:400 calc(97cqi / 124 / .6) / 1.32 var(--mono);white-space:pre}
 pre.term.n{display:none;font-size:calc(97cqi / 80 / .6)}
 @media(max-width:700px){pre.term.w{display:none}pre.term.n{display:block}}
 
@@ -290,6 +290,17 @@ programs.devdeck.enable = true;</pre>
     catch { b.textContent = 'Select it'; }
     setTimeout(() => (b.textContent = 'Copy'), 1500);
   });
+
+  // Frames are sized in CSS to fill their box. Some browsers (Chromium on Android and
+  // Linux) snap glyphs to whole pixels, which can push a line past the edge; step the
+  // text down until it fits. Elsewhere this does nothing.
+  const fit = (pre) => {
+    pre.style.fontSize = '';
+    let size = parseFloat(getComputedStyle(pre).fontSize);
+    while (pre.scrollWidth > pre.clientWidth + 1 && size > 5) pre.style.fontSize = `${(size -= 0.5)}px`;
+  };
+  const resized = new ResizeObserver((all) => all.forEach((e) => fit(e.target)));
+  document.fonts.ready.then(() => document.querySelectorAll('pre.term').forEach((p) => resized.observe(p)));
 
   const says = [
     'Made-up stacks: three git worktrees of <code>shop</code>, a <code>billing</code> project, a stopped <code>docs</code> project, and a pinned shared <code>services</code> stack. Ports named http, ui or web get an HTTP check, with the status code beside them.',
