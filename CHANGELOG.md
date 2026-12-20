@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0](https://github.com/tmcinerney/devdeck/compare/v0.2.0...v0.3.0) (2026-12-20)
+
+
+### Features
+
+* log levels and filters, clear logs, attach returns to the dashboard, optional processes don't count ([#13](https://github.com/tmcinerney/devdeck/issues/13)) ([c7651ca](https://github.com/tmcinerney/devdeck/commit/c7651ca8402509fa6791725dc77a20c8f6d3209b))
+
+
+### Documentation
+
+* agent notes on the release environment and Release Please ([c9876c4](https://github.com/tmcinerney/devdeck/commit/c9876c46cbd6065e00433af2b724dc9f2dc24d65))
+
 ## [0.2.0](https://github.com/tmcinerney/devdeck/compare/v0.1.0...v0.2.0) (2026-12-19)
 
 
