@@ -172,7 +172,7 @@ Vim motions and arrow keys both work, and so does the mouse.
 | `E` | Minimum level: every line, warnings and errors, or errors only. A line's level comes from a JSON `level` field or the first level word in it (`ERROR`, `WARNING:`, `level=debug`); tracebacks and panics count as errors |
 | Log colours | Each line takes its level's colour on either stream: errors red, warnings amber, debug dimmed. JSON lines show as `LEVEL message  key=value`, without their timestamp |
 | Colour | Text uses your terminal's own foreground, so light themes work; the selection in the focused pane is reverse video. With `NO_COLOR` set, the dashboard draws no colour at all: states still show as glyphs and words (`●` ready, `✕` gave up, `○` off), dim and bold |
-| `w` | Wrap long log lines (on by default) or cut them at the pane edge |
+| `w` | Wrap long log lines (on by default; breaks between words, continuation rows start with `↳`) or cut them at the pane edge, where `←` `→` scroll sideways |
 | `y` / `Y` in the logs | `y` copies the `V` selection, else the highlighted line, else the lines on screen; `Y` copies every line that passes the filter. The footer says which (`y copy line`, `y copy 12 lines`, `Y copy all 1,834`) and the status line how many were copied |
 | `m` | Mouse on or off. Off, the terminal selects text normally; on, hold Shift (Option in some terminals) to select |
 | `PgUp` `PgDn` | A screen up / down in the logs |

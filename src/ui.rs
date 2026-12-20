@@ -85,6 +85,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("A", "every process in the stack, interleaved"),
             ("f", "full-screen logs"),
             ("w", "wrap long lines on or off"),
+            ("← →", "scroll sideways when lines are cut"),
             ("T", "when devdeck received each line"),
             ("c  C", "clear this pane / every stack's (devenv keeps it)"),
         ],
@@ -292,6 +293,8 @@ struct App {
     keep: usize,
     /// Rows the help overlay is scrolled by, and what the last frame showed.
     help_scroll: usize,
+    /// Columns the logs are scrolled right by, when lines are cut rather than wrapped.
+    hscroll: usize,
     help_scroll_seen: std::cell::Cell<usize>,
     /// Stacks whose attach stream closed, with the manager pid they had, so the reattach
     /// can say whether the stack restarted (fresh lines) or only the stream dropped.
@@ -863,6 +866,7 @@ impl App {
             cleared: Default::default(),
             keep: crate::config::get().logs.keep.max(1),
             help_scroll: 0,
+            hscroll: 0,
             help_scroll_seen: std::cell::Cell::new(0),
             detached: HashMap::new(),
             phase_since: HashMap::new(),
@@ -1352,6 +1356,7 @@ impl App {
             KeyCode::Char('w') => {
                 self.wrap = !self.wrap;
                 self.scroll = 0;
+                self.hscroll = 0;
                 self.set_status(
                     if self.wrap {
                         "wrapping log lines"
@@ -1831,6 +1836,16 @@ impl App {
                 self.scroll = 0;
                 return true;
             }
+            // With lines cut at the edge, ←/→ scroll sideways; at the left edge ← moves
+            // to the previous pane as usual.
+            KeyCode::Right if !self.wrap => {
+                self.hscroll += 8;
+                return true;
+            }
+            KeyCode::Left if !self.wrap && self.hscroll > 0 => {
+                self.hscroll = self.hscroll.saturating_sub(8);
+                return true;
+            }
             KeyCode::Char('V') => {
                 let seqs = self.log_seqs();
                 let at = self.cursor.or(seqs.last().copied());
@@ -2193,7 +2208,12 @@ impl App {
                 },
             );
             add("c", "clear");
-            add("w", "wrap");
+            if self.wrap {
+                add("w", "cut lines");
+            } else {
+                add("←/→", "scroll sideways");
+                add("w", "wrap");
+            }
             add("h", "processes");
         } else {
             let procs = self.focus == Focus::Processes;
@@ -2884,6 +2904,11 @@ impl App {
         } else {
             format!("{} of {} lines", thousands(lines.len()), thousands(held))
         };
+        let count = if self.wrap || self.hscroll == 0 {
+            count
+        } else {
+            format!("{count} · from column {}", self.hscroll + 1)
+        };
         let title = format!(
             " Logs · {label} · {}{}{search} · {count} · {follow} ",
             self.filter.label(),
@@ -2964,7 +2989,7 @@ impl App {
             let pieces = if self.wrap {
                 wrap_width(&text, width.saturating_sub(used).max(8))
             } else {
-                vec![text.clone()]
+                vec![text.chars().skip(self.hscroll).collect()]
             };
             for (n, piece) in pieces.into_iter().enumerate() {
                 let mut line = highlight_line(piece, style, highlight.as_ref(), t);
@@ -3180,17 +3205,31 @@ fn clock(at: Option<i64>) -> String {
 /// Continuation pieces start with a two-space indent so each log line stays distinct.
 fn wrap_width(s: &str, width: usize) -> Vec<String> {
     use unicode_width::UnicodeWidthChar;
-    const INDENT: &str = "  ";
+    // Continuation rows start with a marker, so a wrapped line can't pass for a new one.
+    const INDENT: &str = "↳ ";
     let indent = if width > 8 { INDENT } else { "" };
+    let indent_w = if indent.is_empty() { 0 } else { 2 };
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut used = 0;
     for c in s.chars() {
         let w = c.width().unwrap_or(0);
-        if used + w > width && !cur.trim_start().is_empty() {
-            out.push(std::mem::take(&mut cur));
+        if used + w > width && !cur.trim_start_matches(indent).trim().is_empty() {
+            // Break after the last space when it isn't too far back, so words stay whole;
+            // a long token (a URL, a hash) is cut at the edge.
+            let start = if out.is_empty() { 0 } else { indent.len() };
+            let carry = cur[start..]
+                .rfind(' ')
+                .map(|i| start + i + 1)
+                .filter(|&i| cur[i..].chars().count() < width / 3);
+            let rest = match carry {
+                Some(i) => cur.split_off(i),
+                None => String::new(),
+            };
+            out.push(std::mem::take(&mut cur).trim_end().to_string());
             cur.push_str(indent);
-            used = indent.len();
+            cur.push_str(&rest);
+            used = indent_w + rest.chars().map(|c| c.width().unwrap_or(0)).sum::<usize>();
         }
         cur.push(c);
         used += w;
@@ -3452,8 +3491,18 @@ mod tests {
     fn wraps_by_display_width() {
         assert_eq!(wrap_width("abcdef", 4), ["abcd", "ef"]);
         assert_eq!(wrap_width("日本語", 4), ["日本", "語"]);
-        assert_eq!(wrap_width("abcdefghijklmn", 10), ["abcdefghij", "  klmn"]);
+        assert_eq!(wrap_width("abcdefghijklmn", 10), ["abcdefghij", "↳ klmn"]);
         assert_eq!(wrap_width("", 4), [""]);
+        // Words stay whole when the last space is close to the edge.
+        assert_eq!(
+            wrap_width("payment failed for order", 20),
+            ["payment failed for", "↳ order"]
+        );
+        // A long token is cut at the edge rather than leaving a short row.
+        assert_eq!(
+            wrap_width("see https://example.com/a/very/long/path", 20),
+            ["see https://example.", "↳ com/a/very/long/pa", "↳ th"]
+        );
     }
 
     #[test]

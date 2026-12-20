@@ -35,6 +35,7 @@ expression: "frame(&app, W, 50)"
 │                         │   A              every process in the stack, interleaved         │                         │
 │                         │   f              full-screen logs                                │                         │
 │                         │   w              wrap long lines on or off                       │                         │
+│                         │   ← →            scroll sideways when lines are cut              │                         │
 │                         │   T              when devdeck received each line                 │                         │
 │                         │   c  C           clear this pane / every stack's (devenv keeps it│                         │
 │                         │                                                                  │                         │
@@ -49,6 +50,5 @@ expression: "frame(&app, W, 50)"
 │                         │   m              mouse on or off (off: drag selects text)        │                         │
 │                         │   e              edit settings (config.toml) in $EDITOR          │                         │
 │                         │   ?              this help                                       │                         │
-│                         │   q  esc         quit (stacks keep running)                      │                         │
 └─────────────────────────└────────────────────────────────────────── j/k scroll · esc close ┘─────────────────────────┘
  j/k scroll  any other key close

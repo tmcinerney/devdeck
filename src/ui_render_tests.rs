@@ -604,3 +604,46 @@ fn text_uses_the_terminals_own_foreground() {
     let app = app_stack();
     assert_eq!(colour_of(&app, "worker"), Color::Reset);
 }
+
+#[test]
+fn wrapped_lines_break_between_words_and_mark_their_continuation() {
+    let mut app = app_stack();
+    let key = (app.stacks[0].key(), "api".to_string());
+    let long = "ERROR the payment provider rejected the card for order 1042 because the billing address did not match";
+    app.push_log(key, LogStream::Stdout, long.into());
+    let text = logs_text(&app);
+    assert!(text.contains("↳ "), "{text}");
+    for word in ["provider", "rejected", "billing", "address"] {
+        assert!(text.contains(word), "{word} was split:\n{text}");
+    }
+}
+
+#[test]
+fn cut_lines_scroll_sideways_with_the_arrows() {
+    let mut app = app_stack();
+    let key = (app.stacks[0].key(), "api".to_string());
+    let long = format!("start {} END-OF-LINE", "x".repeat(150));
+    app.push_log(key, LogStream::Stdout, long);
+    app.focus = Focus::Logs;
+    keys(&mut app, "w");
+    assert!(!logs_text(&app).contains("END-OF-LINE"));
+    assert!(footer(&app, 200).contains("←/→ scroll sideways"));
+    for _ in 0..12 {
+        app.handle_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+    }
+    let text = frame(&app, W, H);
+    assert!(
+        text.contains("END-OF-LINE") && text.contains("from column 97"),
+        "{text}"
+    );
+    for _ in 0..12 {
+        app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+    }
+    assert_eq!(
+        app.focus,
+        Focus::Logs,
+        "← scrolls back before it leaves the pane"
+    );
+    app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+    assert_eq!(app.focus, Focus::Processes);
+}
