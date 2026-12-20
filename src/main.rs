@@ -1,4 +1,5 @@
 mod actions;
+mod alerts;
 mod backlog;
 mod cli;
 mod config;
@@ -238,6 +239,18 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Print a line whenever a process gives up or crash-loops (restarts 3 times in two
+    /// minutes), in every running stack or one, until interrupted.
+    Watch {
+        #[command(flatten)]
+        stack: StackArg,
+        /// Also send each as a notification (see the `notify_via` setting).
+        #[arg(long)]
+        notify: bool,
+        /// One JSON object per alert: stack, process, kind (gave_up, crash_loop), restarts, text.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show the settings in effect and where each came from.
     Config {
         /// Write a commented config file with every setting, if none exists.
@@ -389,6 +402,11 @@ fn main() -> Result<()> {
             stack,
             json,
         } => cli::port(stack.stack.as_deref(), &process, name.as_deref(), json),
+        Cmd::Watch {
+            stack,
+            notify,
+            json,
+        } => alerts::watch(stack.stack.as_deref(), notify, json),
         Cmd::Events { stack, json } => cli::events(stack.stack.as_deref(), json),
         Cmd::Completions { shell } => {
             clap_complete::generate(

@@ -52,7 +52,8 @@ long flag names shown below in commands you write.
    a stack: branch, commits ahead of and behind the main branch, last commit, whether
    it is merged, idle or has uncommitted changes, and its stacks.
 7. **Connect or watch.** `devdeck port PROCESS` prints its port; `devdeck events --json`
-   streams phase changes until interrupted.
+   streams phase changes until interrupted; `devdeck watch --json` prints only problems
+   (a process that gave up or is crash-looping).
 
 ## Rules
 

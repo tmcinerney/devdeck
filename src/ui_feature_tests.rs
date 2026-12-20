@@ -330,3 +330,34 @@ fn worktrees_group_under_their_repo_with_flags() {
     assert!(app.panel.is_none());
     assert_eq!(app.stack().map(|s| s.name()), Some("blog".into()));
 }
+
+#[test]
+fn a_crash_loop_shows_in_the_status_line() {
+    let mut app = app();
+    let stack = running(
+        "/home/dev/src/shop",
+        "main",
+        vec![proc_("worker", Phase::Ready, &[])],
+    );
+    let key = stack.key();
+    app.handle_msg(Msg::Stacks(vec![stack]));
+    let generation = *app
+        .attached
+        .get(&key)
+        .expect("the dashboard attaches to it");
+    for restarts in 0..=3 {
+        let mut info = proc_("worker", Phase::Starting, &[]);
+        info.restart_count = restarts;
+        app.handle_msg(Msg::Attach(
+            key.clone(),
+            generation,
+            AttachEvent::Status { info },
+        ));
+    }
+    let text = frame(&app, W, H);
+    let footer = text.lines().nth(H as usize - 1).unwrap();
+    assert!(
+        footer.contains("shop: worker is crash-looping (3 restarts in 120s)"),
+        "{footer}"
+    );
+}

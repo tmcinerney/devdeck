@@ -360,6 +360,8 @@ struct App {
     panel: Option<panels::Panel>,
     /// The last discovery pass, stopped stacks included even when hidden.
     all_stacks: Vec<Stack>,
+    /// Notices processes that give up or crash-loop.
+    alerts: crate::alerts::Watcher,
 }
 
 pub fn run(mode: Mode) -> Result<Exit> {
@@ -913,6 +915,7 @@ impl App {
             tx,
             panel: None,
             all_stacks: Vec::new(),
+            alerts: Default::default(),
         }
     }
 
@@ -977,21 +980,24 @@ impl App {
     }
 
     fn note_phases(&mut self, key: &std::path::Path, procs: &[ProcessInfo]) {
+        let stack = self
+            .stacks
+            .iter()
+            .find(|s| s.key() == key)
+            .map(|s| s.name())
+            .unwrap_or_default();
+        for a in self.alerts.observe(&stack, key, procs, Instant::now()) {
+            if self.mode == Mode::Dashboard {
+                actions::notify(&a.text);
+                self.set_status(a.text, true);
+            }
+        }
         for p in procs {
             let k = (key.to_path_buf(), p.name.clone());
             match self.phase_since.get(&k) {
                 Some((phase, _, _)) if *phase == p.phase => {}
                 Some(_) => {
                     self.phase_since.insert(k, (p.phase, Instant::now(), true));
-                    if p.phase == Phase::GaveUp && self.mode == Mode::Dashboard {
-                        let stack = self
-                            .stacks
-                            .iter()
-                            .find(|s| s.key() == key)
-                            .map(|s| s.name())
-                            .unwrap_or_default();
-                        actions::notify(&format!("{stack}: {} gave up", p.name));
-                    }
                 }
                 None => {
                     self.phase_since.insert(k, (p.phase, Instant::now(), false));

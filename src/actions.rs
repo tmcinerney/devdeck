@@ -227,31 +227,10 @@ fn stop_others_in<'a>(
         .collect()
 }
 
-/// Tell the user something happened while they may be looking elsewhere: a macOS
-/// notification locally, the terminal bell over SSH. `DEVDECK_NOTIFY=0` turns it off.
+/// Tell the user something happened while they may be looking elsewhere (see
+/// `alerts::notify`). `DEVDECK_NOTIFY=0` turns it off.
 pub fn notify(text: &str) {
-    if cfg!(test) || !crate::config::get().notify {
-        return;
-    }
-    if cfg!(target_os = "macos") && std::env::var_os("SSH_CONNECTION").is_none() {
-        let quoted = text.replace('\\', "\\\\").replace('"', "\\\"");
-        let child = Command::new("osascript")
-            .args([
-                "-e",
-                &format!("display notification \"{quoted}\" with title \"devdeck\""),
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
-        // Reap it so it doesn't linger as a zombie.
-        if let Ok(mut child) = child {
-            thread::spawn(move || child.wait());
-        }
-    } else {
-        use std::io::Write;
-        let _ = std::io::stdout().write_all(b"\x07");
-    }
+    crate::alerts::notify(text);
 }
 
 pub fn url_for(port: u16) -> String {

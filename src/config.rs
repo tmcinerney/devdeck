@@ -17,6 +17,7 @@ struct File {
     runtime_dirs: Option<Vec<PathBuf>>,
     devenv: Option<String>,
     notify: Option<bool>,
+    notify_via: Option<String>,
     worktrees: Option<bool>,
     available: Option<bool>,
     stuck_after_secs: Option<u64>,
@@ -59,8 +60,10 @@ pub struct Config {
     pub runtime_dirs: Vec<PathBuf>,
     /// The devenv binary used for `up` and `down`.
     pub devenv: String,
-    /// Notify when a process gives up while the dashboard is open.
+    /// Notify when a process gives up or crash-loops while the dashboard is open.
     pub notify: bool,
+    /// How: auto, osc9 (the terminal's own notification), system, or bell.
+    pub notify_via: String,
     /// Look for stopped worktrees of repos that have a running stack.
     pub worktrees: bool,
     /// List every folder devenv is allowed in (its trust database), running or not.
@@ -259,6 +262,19 @@ fn load(path: &Path, env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result
         note("devenv", Source::Default);
         "devenv".into()
     };
+    let notify_via = if let Some(v) = env("DEVDECK_NOTIFY_VIA") {
+        note("notify_via", Source::Env);
+        v.to_string_lossy().into_owned()
+    } else if let Some(v) = &file.notify_via {
+        note("notify_via", Source::File);
+        v.clone()
+    } else {
+        note("notify_via", Source::Default);
+        "auto".into()
+    };
+    if !["auto", "osc9", "system", "bell"].contains(&notify_via.as_str()) {
+        bail!("notify_via must be auto, osc9, system or bell, not {notify_via:?}");
+    }
     let mut pick_bool = |key: &str, env_key: &str, file_v: Option<bool>, default: bool| {
         if let Some(v) = flag_env(env_key) {
             note(key, Source::Env);
@@ -301,6 +317,7 @@ fn load(path: &Path, env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result
         runtime_dirs,
         devenv,
         notify,
+        notify_via,
         worktrees,
         available,
         stuck_after_secs: file.stuck_after_secs.unwrap_or(60),
@@ -336,9 +353,13 @@ pub const TEMPLATE: &str = r#"# devdeck settings. Every key is optional; DEVDECK
 # The devenv binary used for `up` and `down`.
 # devenv = "devenv"
 
-# Notify (macOS notification, terminal bell over SSH) when a process gives up while the
-# dashboard is open.
+# Notify when a process gives up, or restarts 3 times in 2 minutes (a crash loop), while
+# the dashboard or `devdeck watch --notify` is running.
 # notify = true
+
+# How: "auto" (the terminal's own notification, OSC 9, in terminals known to show one
+# and over SSH; otherwise the OS's), "osc9", "system" (osascript, notify-send) or "bell".
+# notify_via = "auto"
 
 # List stopped worktrees of repos that have a running stack (`t`, `ls -a`).
 # worktrees = true
@@ -431,6 +452,7 @@ pub fn show(json: bool) -> Result<()> {
         ("runtime_dirs", paths(&c.runtime_dirs)),
         ("devenv", format!("{:?}", c.devenv)),
         ("notify", c.notify.to_string()),
+        ("notify_via", format!("{:?}", c.notify_via)),
         ("worktrees", c.worktrees.to_string()),
         ("available", c.available.to_string()),
         ("stuck_after_secs", c.stuck_after_secs.to_string()),

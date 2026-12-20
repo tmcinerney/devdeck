@@ -89,6 +89,7 @@ people. Every listing takes `--json`, and a failed action exits non-zero.
 | `devdeck attach [STACK]` | Hand off to `devenv processes attach`; with no stack, choose one |
 | `devdeck up [STACK\|PATH...] [--wait]` / `devdeck down [STACK...]` | Start or shut down whole stacks, several at once; `--wait` blocks until they settle |
 | `devdeck port PROCESS [NAME]` | Print a process's port (`devdeck port server` → `5000`) |
+| `devdeck watch [--notify] [--json]` | Print (and with `--notify`, notify) whenever a process gives up or crash-loops (3 restarts in 2 minutes) |
 | `devdeck events [--json]` | Stream phase changes (`server starting -> ready`) from every running stack |
 | `devdeck completions bash\|zsh\|fish` | Print a completion script (the Nix package installs all three) |
 | `devdeck config [--init\|--path\|--check [FILE]] [--json]` | Settings in effect and where each came from; `--check` exits 1 on a bad file |
@@ -278,6 +279,7 @@ stacks or runs a task, so each group starts under its own credentials.
 | `runtime_dirs` | `DEVDECK_RUNTIME_DIRS` | `/tmp` and `$XDG_RUNTIME_DIR` |
 | `devenv` | `DEVDECK_DEVENV` | `devenv` |
 | `notify` | `DEVDECK_NOTIFY` | `true` |
+| `notify_via` | `DEVDECK_NOTIFY_VIA` | `auto` (OSC 9 in terminals that show it and over SSH, else the OS; or `osc9`, `system`, `bell`) |
 | `worktrees` | `DEVDECK_WORKTREES` | `true` |
 | `available` | `DEVDECK_AVAILABLE` | `true` |
 | `http.enabled` | `DEVDECK_HTTP` | `true` |
