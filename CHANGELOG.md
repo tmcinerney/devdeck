@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.5.0](https://github.com/tmcinerney/devdeck/compare/v0.4.0...v0.5.0) (2026-12-20)
+
+
+### Features
+
+* `devdeck demo`, the dashboard over made-up stacks ([b9d36c1](https://github.com/tmcinerney/devdeck/commit/b9d36c16a73a32ab68b937cc47528d227708c5a4))
+
+
+### Bug fixes
+
+* `devdeck up` by path or from the folder runs behind the group's launch prefix ([b509d1c](https://github.com/tmcinerney/devdeck/commit/b509d1c080bee79318d70f14661f6bfa066933f9))
+* a process that logs more often than every 250 ms no longer hides every log line ([4eaa6c5](https://github.com/tmcinerney/devdeck/commit/4eaa6c5ce15be67cb62e7c96e2ff753ceacd715c))
+* a refused socket says why, and stops blaming the devenv version ([db9f8ef](https://github.com/tmcinerney/devdeck/commit/db9f8ef92547f4bb5936767c11c6fc26badcdc71))
+* exit 1 for an answer, 2 for an error, and test the CLI against a fake manager ([4f0120c](https://github.com/tmcinerney/devdeck/commit/4f0120c7e383f0298ba669724780c933cadbd3bd))
+* keys follow the frame on screen, not the terminal's size ([d4502a7](https://github.com/tmcinerney/devdeck/commit/d4502a7109d7d5b439acbda07ed9ccbf41ada139))
+* live logs keep a character split across reads, and skip a line too long to hold ([dc6d25f](https://github.com/tmcinerney/devdeck/commit/dc6d25f24c22e9f1ecd8f80fb4bd55a5a4768c54))
+* never SIGTERM a pid that is no longer devenv's manager ([93bb0cd](https://github.com/tmcinerney/devdeck/commit/93bb0cdbf02f7da7f4f68074cd2eb6658fdb8573))
+* output into a closed pipe exits quietly instead of panicking ([5ee4831](https://github.com/tmcinerney/devdeck/commit/5ee48314888a6036bf0451baa3b125561288ecfb))
+* SIGTERM and SIGHUP restore the terminal before devdeck leaves ([6477296](https://github.com/tmcinerney/devdeck/commit/647729641b1252b20168aa639e1933ab9c7002e2))
+
+
+### Documentation
+
+* **site:** deploy from Release, light theme, llms.txt, and a stricter build ([9daf6dd](https://github.com/tmcinerney/devdeck/commit/9daf6dd82be21633c3f545f9cc9445f8f1d2cb69))
+
 ## [0.4.0](https://github.com/tmcinerney/devdeck/compare/v0.3.0...v0.4.0) (2026-12-20)
 
 
