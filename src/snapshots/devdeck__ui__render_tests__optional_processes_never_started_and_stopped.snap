@@ -1,0 +1,36 @@
+---
+source: src/ui_render_tests.rs
+expression: "frame(&app_stack(), W, H)"
+---
+ devdeck   1 stacks · 2 ready                                                                        dev@laptop  ? help
+┌ Stacks ──────────────────────────┐┌ app · main · /home/dev/src/app ──────────────────────────────────────────────────┐
+│▸● app                         2/2││ PROCESS     PHASE            RESTARTS  PORTS                                     │
+│    main                          ││▸api         ● ready          0         http :8000                                │
+│                                  ││ worker      ● ready          0         —                                         │
+│                                  ││ docs        ○ not_started    0         http :4000                                │
+│                                  ││ storybook   ○ stopped        0         http :6006                                │
+│                                  │└──────────────────────────────────────────────────────────────────────────────────┘
+│                                  │┌ Logs · api · stdout+stderr · following ──────────────────────────────────────────┐
+│                                  ││[2026-01-02 10:00:00] [INFO] Booting worker with pid 42                           │
+│                                  ││DEBUG cache warmed in 12ms                                                        │
+│                                  ││[WARNING] Reloader is on. Use in development only!                                │
+│                                  ││INFO GET /health  status=200                                                      │
+│                                  ││ERROR payment failed  order=1042                                                  │
+│                                  ││ERROR could not reach the queue: connection refused                               │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+└──────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────────┘
+ r restart  s stop  S start  R restart all  x stop others  o open  / filter  f full logs  A all logs  Y copy logs  c cle

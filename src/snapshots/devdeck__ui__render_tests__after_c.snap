@@ -1,0 +1,36 @@
+---
+source: src/ui_render_tests.rs
+expression: text
+---
+ devdeck   1 stacks · 2 ready                                                                        dev@laptop  ? help
+┌ Stacks ──────────────────────────┐┌ app · main · /home/dev/src/app ──────────────────────────────────────────────────┐
+│▸● app                         2/2││ PROCESS     PHASE            RESTARTS  PORTS                                     │
+│    main                          ││▸api         ● ready          0         http :8000                                │
+│                                  ││ worker      ● ready          0         —                                         │
+│                                  ││ docs        ○ not_started    0         http :4000                                │
+│                                  ││ storybook   ○ stopped        0         http :6006                                │
+│                                  │└──────────────────────────────────────────────────────────────────────────────────┘
+│                                  │┌ Logs · api · stdout+stderr · following ──────────────────────────────────────────┐
+│                                  ││Waiting for log lines ...                                                         │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+└──────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────────┘
+ cleared the view; devenv keeps the log

@@ -25,6 +25,7 @@ unicode-width = "0.2"
 
 
 [dev-dependencies]
+insta = "1.49.0"
 tempfile = "3.24"
 
 [profile.release]

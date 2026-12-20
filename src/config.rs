@@ -120,6 +120,14 @@ pub fn reload() -> Option<String> {
 }
 
 fn load_or_defaults() -> (Config, Option<String>) {
+    // Tests run with the defaults, never this machine's config file or DEVDECK_* settings.
+    if cfg!(test) {
+        let none = |_: &str| None;
+        return (
+            load(Path::new("/nonexistent"), &none).expect("defaults load"),
+            None,
+        );
+    }
     let env = |k: &str| std::env::var_os(k);
     match load(&path(), &env) {
         Ok(c) => (c, None),

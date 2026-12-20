@@ -316,34 +316,7 @@ pub fn snapshot(
     let (tx, rx) = mpsc::sync_channel(QUEUE);
     let mut app = App::new(mode, tx);
     if demo {
-        // Made-up stacks: no sockets are attached and no ports are probed.
-        app.host = "dev@laptop".into();
-        app.http_running = true;
-        let stacks = crate::demo::stacks();
-        for s in &stacks {
-            app.attached.insert(s.key(), 0);
-            app.logs_live.insert(s.key());
-            for p in s.processes.iter().filter(|p| p.phase == Phase::Ready) {
-                for b in p.ports.iter().filter(|b| b.name == "http") {
-                    app.http
-                        .insert((s.key(), p.name.clone(), b.port), Http::Status(200));
-                }
-            }
-        }
-        for (wt, name, stream, text) in crate::demo::logs() {
-            if let Some(s) = stacks.iter().find(|s| s.name() == wt) {
-                app.push_log((s.key(), name.into()), stream, text.into());
-            }
-        }
-        app.handle_msg(Msg::Stacks(stacks));
-        // Show phases as minutes old rather than just seen.
-        let then = Instant::now()
-            .checked_sub(Duration::from_secs(4 * 60))
-            .unwrap_or_else(Instant::now);
-        for (_, since, seen) in app.phase_since.values_mut() {
-            *since = then;
-            *seen = true;
-        }
+        load_demo(&mut app);
     } else {
         app.handle_msg(Msg::Stacks(discovery::discover()));
         let until = Instant::now() + Duration::from_millis(1500);
@@ -389,6 +362,39 @@ pub fn snapshot(
         out.push('\n');
     }
     Ok(out)
+}
+
+/// Fill an app with the made-up stacks and logs from `demo`: no sockets are attached and
+/// no ports are probed. Used by `snapshot --demo` and the render tests.
+fn load_demo(app: &mut App) {
+    // Made-up stacks: no sockets are attached and no ports are probed.
+    app.host = "dev@laptop".into();
+    app.http_running = true;
+    let stacks = crate::demo::stacks();
+    for s in &stacks {
+        app.attached.insert(s.key(), 0);
+        app.logs_live.insert(s.key());
+        for p in s.processes.iter().filter(|p| p.phase == Phase::Ready) {
+            for b in p.ports.iter().filter(|b| b.name == "http") {
+                app.http
+                    .insert((s.key(), p.name.clone(), b.port), Http::Status(200));
+            }
+        }
+    }
+    for (wt, name, stream, text) in crate::demo::logs() {
+        if let Some(s) = stacks.iter().find(|s| s.name() == wt) {
+            app.push_log((s.key(), name.into()), stream, text.into());
+        }
+    }
+    app.handle_msg(Msg::Stacks(stacks));
+    // Show phases as minutes old rather than just seen.
+    let then = Instant::now()
+        .checked_sub(Duration::from_secs(4 * 60))
+        .unwrap_or_else(Instant::now);
+    for (_, since, seen) in app.phase_since.values_mut() {
+        *since = then;
+        *seen = true;
+    }
 }
 
 /// The frame as HTML spans with inline colours, for rendering screenshots.
@@ -2755,6 +2761,10 @@ pub fn strip_ansi(s: &str) -> String {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "ui_render_tests.rs"]
+mod render_tests;
 
 #[cfg(test)]
 mod tests {

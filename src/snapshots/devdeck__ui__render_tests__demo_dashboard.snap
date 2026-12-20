@@ -1,0 +1,36 @@
+---
+source: src/ui_render_tests.rs
+expression: "frame(&demo(), W, H)"
+---
+ devdeck   5 stacks · 13 ready · 1 failing                                                           dev@laptop  ? help
+┌ Stacks ──────────────────────────┐┌ shop / api · main · /home/dev/src/shop/api ──────────────────────────────────────┐
+│ ● services                    3/3││ PROCESS    PHASE            RESTARTS  PORTS                                      │
+│    main · pinned                 ││▸api        ● ready          0         http :8000  200                            │
+│▸● shop                        3/3││ worker     ● ready          0         —                                          │
+│    api · main                    ││ web        ● ready          0         http :3000  200                            │
+│ ✕ shop-checkout               2/3│└──────────────────────────────────────────────────────────────────────────────────┘
+│    api · feat/one-page-checkout  │┌ Logs · api · stdout+stderr · following ──────────────────────────────────────────┐
+│ ● shop-search                 3/3││INFO  starting server on 0.0.0.0:8000                                             │
+│    api · fix/search-ranking      ││INFO  migrations up to date (42 applied)                                          │
+│ ● billing                     2/2││INFO  GET /health 200 2ms                                                         │
+│    main                          ││INFO  GET /api/products?page=1 200 18ms                                           │
+│ ○ docs                    stopped││INFO  GET /api/cart 200 7ms                                                       │
+│    main                          ││INFO  POST /api/cart/items 201 12ms                                               │
+│                                  ││WARN  slow query 842ms: SELECT * FROM inventory WHERE sku = $1                    │
+│                                  ││INFO  POST /api/checkout/session 200 96ms                                         │
+│                                  ││INFO  GET /api/orders/1042 200 9ms                                                │
+│                                  ││INFO  GET /health 200 1ms                                                         │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+└──────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────────┘
+ r restart  s stop  S start  R restart all  x stop others  o open  / filter  f full logs  A all logs  Y copy logs  c cle

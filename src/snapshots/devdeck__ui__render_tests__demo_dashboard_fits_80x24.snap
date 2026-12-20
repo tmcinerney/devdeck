@@ -1,0 +1,28 @@
+---
+source: src/ui_render_tests.rs
+expression: "frame(&demo(), 80, 24)"
+---
+ devdeck   5 stacks · 13 ready · 1 failing                   dev@laptop  ? help
+ ●services  shop  ✕shop-checkout ●shop-search ●billing ○docs
+┌ shop / api · main · /home/dev/src/shop/api ──────────────────────────────────┐
+│ PROCESS    PHASE            RESTARTS  PORTS                                  │
+│▸api        ● ready          0         http :8000  200                        │
+│ worker     ● ready          0         —                                      │
+│ web        ● ready          0         http :3000  200                        │
+└──────────────────────────────────────────────────────────────────────────────┘
+┌ Logs · api · stdout+stderr · following ──────────────────────────────────────┐
+│INFO  starting server on 0.0.0.0:8000                                         │
+│INFO  migrations up to date (42 applied)                                      │
+│INFO  GET /health 200 2ms                                                     │
+│INFO  GET /api/products?page=1 200 18ms                                       │
+│INFO  GET /api/cart 200 7ms                                                   │
+│INFO  POST /api/cart/items 201 12ms                                           │
+│WARN  slow query 842ms: SELECT * FROM inventory WHERE sku = $1                │
+│INFO  POST /api/checkout/session 200 96ms                                     │
+│INFO  GET /api/orders/1042 200 9ms                                            │
+│INFO  GET /health 200 1ms                                                     │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ h/l pane  [ ] stack  r restart  x stop others  o open  ? more
