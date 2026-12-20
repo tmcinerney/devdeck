@@ -115,7 +115,10 @@ fn start(name: &str) -> Tmux {
         .map(|(k, v)| format!("{k}='{}'", v.display()))
         .collect();
     let script = format!(
-        "env {} '{bin}'; echo DEVDECK-EXIT=$?; sleep 60",
+        // The wrapper shell is in the pane's foreground group, so it gets Ctrl-C too;
+        // dash (Ubuntu's sh) exits on it, closing the pane. A trap keeps it waiting,
+        // and handlers are reset on exec, so devdeck still starts with default SIGINT.
+        "trap : INT; env {} '{bin}'; echo DEVDECK-EXIT=$?; sleep 60",
         env.join(" ")
     );
     let t = Tmux {
@@ -131,7 +134,8 @@ fn start(name: &str) -> Tmux {
         "120",
         "-y",
         "32",
-        "sh",
+        // E2E_SH picks the wrapper shell, e.g. /bin/dash to match Ubuntu locally.
+        &std::env::var("E2E_SH").unwrap_or_else(|_| "sh".into()),
         "-c",
         &script,
     ]);
