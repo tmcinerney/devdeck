@@ -911,3 +911,26 @@ fn nothing_running_says_when_devenv_is_missing_and_where_it_looked() {
     assert!(text.contains("✕ devenv isn't installed"), "{text}");
     assert!(text.contains("Looked for running stacks in"), "{text}");
 }
+
+#[test]
+fn messages_keep_flowing_while_a_child_has_the_terminal() {
+    // A producer sends more than the queue holds while the "child" runs: it must not
+    // block until the child is done.
+    let (tx, rx) = mpsc::sync_channel(QUEUE);
+    let mut app = app_stack();
+    let (done_tx, done_rx) = mpsc::channel();
+    let producer = thread::spawn(move || {
+        for _ in 0..QUEUE * 2 {
+            tx.send(Msg::Http(Vec::new())).unwrap();
+        }
+        done_tx.send(()).unwrap();
+    });
+    let finished_first = while_lent(&mut app, &rx, move || {
+        done_rx.recv_timeout(Duration::from_secs(10)).is_ok()
+    });
+    producer.join().unwrap();
+    assert!(
+        finished_first,
+        "the producer stalled while the terminal was lent"
+    );
+}

@@ -641,7 +641,7 @@ fn event_loop(
         }
         if app.edit_config {
             app.edit_config = false;
-            edit_config(terminal, app);
+            edit_config(terminal, app, rx);
         }
         if dirty || drawn.elapsed() >= IDLE_REDRAW {
             terminal.draw(|f| app.draw(f))?;
@@ -657,10 +657,10 @@ fn event_loop(
                     // Attach in place, so the selection, scroll and filters are where
                     // they were when devenv's view hands the terminal back.
                     Some(Exit::Attach(root)) if app.mode == Mode::Dashboard => {
-                        attach_here(terminal, app, &root);
+                        attach_here(terminal, app, rx, &root);
                     }
                     Some(Exit::Run(h)) if app.mode == Mode::Dashboard => {
-                        run_here(terminal, app, &h);
+                        run_here(terminal, app, rx, &h);
                     }
                     Some(exit) => return Ok(exit),
                     None => {}
@@ -678,10 +678,36 @@ fn event_loop(
 
 /// Hand the terminal to `devenv processes attach` for a stack, then take it back with
 /// the dashboard as it was.
-fn attach_here(terminal: &mut ratatui::DefaultTerminal, app: &mut App, root: &Path) {
+/// Run `f` (a child that has the terminal) on its own thread, and meanwhile keep
+/// handling messages, without drawing: the attach streams and a running task's output
+/// keep flowing, rather than filling the queue and blocking their readers until the
+/// user comes back.
+fn while_lent<T: Send + 'static>(
+    app: &mut App,
+    rx: &Receiver<Msg>,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    let child = thread::spawn(f);
+    while !child.is_finished() {
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(msg) => app.handle_msg(msg),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => thread::sleep(Duration::from_millis(50)),
+        }
+    }
+    child.join().expect("the lent-terminal thread panicked")
+}
+
+fn attach_here(
+    terminal: &mut ratatui::DefaultTerminal,
+    app: &mut App,
+    rx: &Receiver<Msg>,
+    root: &Path,
+) {
     let _ = crossterm::execute!(std::io::stdout(), DisableMouseCapture);
     ratatui::restore();
-    let result = crate::actions::attach_and_return(root);
+    let root = root.to_path_buf();
+    let result = while_lent(app, rx, move || crate::actions::attach_and_return(&root));
     *terminal = ratatui::init();
     if app.mouse {
         let _ = crossterm::execute!(std::io::stdout(), EnableMouseCapture);
@@ -694,10 +720,16 @@ fn attach_here(terminal: &mut ratatui::DefaultTerminal, app: &mut App, root: &Pa
 }
 
 /// Lend the terminal to a command, then take it back with the dashboard as it was.
-fn run_here(terminal: &mut ratatui::DefaultTerminal, app: &mut App, h: &crate::jump::Handover) {
+fn run_here(
+    terminal: &mut ratatui::DefaultTerminal,
+    app: &mut App,
+    rx: &Receiver<Msg>,
+    h: &crate::jump::Handover,
+) {
     let _ = crossterm::execute!(std::io::stdout(), DisableMouseCapture);
     ratatui::restore();
-    let result = crate::jump::hand_over(h);
+    let handover = h.clone();
+    let result = while_lent(app, rx, move || crate::jump::hand_over(&handover));
     *terminal = ratatui::init();
     if app.mouse {
         let _ = crossterm::execute!(std::io::stdout(), EnableMouseCapture);
@@ -711,7 +743,7 @@ fn run_here(terminal: &mut ratatui::DefaultTerminal, app: &mut App, h: &crate::j
 
 /// Hand the terminal to $VISUAL/$EDITOR on the config file, then take it back and
 /// reload the settings.
-fn edit_config(terminal: &mut ratatui::DefaultTerminal, app: &mut App) {
+fn edit_config(terminal: &mut ratatui::DefaultTerminal, app: &mut App, rx: &Receiver<Msg>) {
     let path = match crate::config::ensure_file() {
         Ok(p) => p,
         Err(e) => return app.set_status(format!("can't create config: {e}"), true),
@@ -733,12 +765,15 @@ fn edit_config(terminal: &mut ratatui::DefaultTerminal, app: &mut App) {
     let _ = crossterm::execute!(std::io::stdout(), DisableMouseCapture);
     ratatui::restore();
     // The editor may be a command with arguments, e.g. "code --wait".
-    let status = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(format!("{editor} \"$1\""))
-        .arg("sh")
-        .arg(&path)
-        .status();
+    let (cmd, file) = (format!("{editor} \"$1\""), path.clone());
+    let status = while_lent(app, rx, move || {
+        std::process::Command::new("sh")
+            .arg("-c")
+            .arg(cmd)
+            .arg("sh")
+            .arg(file)
+            .status()
+    });
     *terminal = ratatui::init();
     if app.mouse {
         let _ = crossterm::execute!(std::io::stdout(), EnableMouseCapture);
