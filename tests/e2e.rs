@@ -73,14 +73,53 @@ fn have_tmux() -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-/// Start devdeck in a 120x32 tmux pane, with a pinned stack named `shop` and a fake
-/// devenv. The pane stays open after devdeck exits and prints its exit status.
+/// A fake devenv manager for one process, `web`: a runtime folder whose socket this
+/// test process serves, with this process's pid, so discovery sees a live stack.
+fn fake_manager(runtime: &Path) {
+    use std::io::{BufRead, BufReader, Write};
+    // Unix socket paths are limited to about 100 bytes, so keep the names short.
+    let procs = runtime.join("devenv-e/processes");
+    std::fs::create_dir_all(&procs).unwrap();
+    std::fs::write(
+        procs.join("native-manager.pid"),
+        std::process::id().to_string(),
+    )
+    .unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(procs.join("native.sock")).unwrap();
+    let web = r#"{"name":"web","phase":"ready","restart_count":0,"ports":[]}"#;
+    std::thread::spawn(move || {
+        for conn in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut conn = conn;
+                let mut req = String::new();
+                let _ = BufReader::new(&conn).read_line(&mut req);
+                let reply = if req.contains("\"list\"") {
+                    format!(r#"{{"status":"process_list","processes":[{web}]}}"#)
+                } else if req.contains("\"logs\"") {
+                    r#"{"status":"process_logs","stdout":"hello from web","stderr":""}"#.into()
+                } else if req.contains("\"attach\"") {
+                    let _ = writeln!(conn, r#"{{"event":"snapshot","processes":[{web}]}}"#);
+                    std::thread::sleep(Duration::from_secs(120));
+                    return;
+                } else {
+                    r#"{"status":"ok"}"#.into()
+                };
+                let _ = writeln!(conn, "{reply}");
+            });
+        }
+    });
+}
+
+/// Start devdeck in a 120x32 tmux pane, with a pinned stopped stack named `shop`, a live
+/// one served by `fake_manager`, and a fake devenv. The pane stays open after devdeck
+/// exits and prints its exit status.
 fn start(name: &str) -> Tmux {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let stack = root.join("shop");
     std::fs::create_dir_all(&stack).unwrap();
-    std::fs::create_dir_all(root.join("runtime")).unwrap();
+    std::fs::create_dir_all(root.join("r")).unwrap();
+    fake_manager(&root.join("r"));
     let devenv = root.join("devenv");
     let calls = root.join("calls");
     std::fs::write(
@@ -103,7 +142,7 @@ fn start(name: &str) -> Tmux {
     let env = [
         ("DEVDECK_CONFIG", root.join("none.toml")),
         ("DEVDECK_PIN", stack.clone()),
-        ("DEVDECK_RUNTIME_DIRS", root.join("runtime")),
+        ("DEVDECK_RUNTIME_DIRS", root.join("r")),
         ("DEVDECK_DEVENV", devenv.clone()),
         ("DEVDECK_WORKTREES", PathBuf::from("0")),
         ("DEVDECK_HTTP", PathBuf::from("0")),
@@ -167,6 +206,8 @@ fn attach_then_ctrl_c_returns_to_the_dashboard_and_q_restores_the_terminal() {
     let t = start("attach");
     t.wait_for("Stacks");
     t.wait_for("shop");
+    // The live stack sorts first and its one process is selected.
+    t.wait_for("hello from web");
     assert_eq!(
         t.flag("alternate_on"),
         "1",
