@@ -558,3 +558,14 @@ fn logs_title_counts_lines_and_what_a_filter_hides() {
     assert_eq!(thousands(1_000_000), "1,000,000");
     assert_eq!(thousands(12), "12");
 }
+
+#[test]
+fn processes_that_are_off_are_dimmed_named_in_words_and_counted_on_the_stack() {
+    let app = app_stack();
+    let text = frame(&app, W, H);
+    assert!(text.contains("2 off · main"), "{text}");
+    assert!(text.contains("○ not started") && !text.contains("not_started"));
+    let t = &app.theme;
+    assert_eq!(colour_of(&app, "storybook"), t.muted().fg.unwrap());
+    assert_ne!(colour_of(&app, "worker"), t.muted().fg.unwrap());
+}

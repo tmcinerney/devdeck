@@ -2385,8 +2385,14 @@ impl App {
             );
             // Pinned stacks are shared by the others (Postgres, tracing): they always show,
             // and `x` never stops them.
+            let off = s
+                .processes
+                .iter()
+                .filter(|p| matches!(p.phase, Phase::NotStarted | Phase::Stopped))
+                .count();
             let sub = [
                 s.subdir(),
+                (s.live && off > 0).then(|| format!("{off} off")),
                 s.branch.clone(),
                 s.pinned.then(|| "pinned".to_string()),
             ]
@@ -2600,12 +2606,16 @@ impl App {
                     Some((a, seen)) if wide && (p.phase.is_transient() || p.phase.is_failed()) => {
                         // "≥" when the phase predates devdeck starting.
                         let at_least = if seen { "" } else { "≥" };
-                        format!("{} {at_least}{}", p.phase.label(), short_age(a))
+                        format!("{} {at_least}{}", p.phase.words(), short_age(a))
                     }
-                    _ => p.phase.label().to_string(),
+                    _ => p.phase.words().to_string(),
                 };
+                // Not started or stopped on purpose: off, and left out of the stack's
+                // ready count, so dimmed rather than shown as a problem.
+                let off = matches!(p.phase, Phase::NotStarted | Phase::Stopped);
+                let name_style = if off { t.muted() } else { t.fg(t.text) };
                 Row::new(vec![
-                    Cell::from(p.name.clone()),
+                    Cell::from(Span::styled(p.name.clone(), name_style)),
                     Cell::from(Line::from(vec![
                         Span::styled(format!("{dot} "), t.fg(c)),
                         Span::styled(phase_text, phase_style),

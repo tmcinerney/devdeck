@@ -52,6 +52,15 @@ impl Phase {
         }
     }
 
+    /// The phase in words, for people: "not started", "gave up".
+    pub fn words(self) -> &'static str {
+        match self {
+            Phase::NotStarted => "not started",
+            Phase::GaveUp => "gave up",
+            other => other.label(),
+        }
+    }
+
     /// Only `gave_up` is a known failure. `exited` covers one-shot jobs that finished
     /// cleanly too; the socket doesn't carry the exit code, so it is shown as a warning.
     pub fn is_failed(self) -> bool {
