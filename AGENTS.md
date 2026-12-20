@@ -18,3 +18,28 @@ messages, is public and should make sense to anyone who uses devenv.
   `fix:`), since they become the version bump and changelog. Don't edit CHANGELOG.md,
   the version in Cargo.toml or `nix/release.json` by hand; the release workflow updates
   them (the last through a pin PR that merges itself).
+
+## UI changes: definition of done
+
+A change to what the dashboard shows or how it reacts is done when all of these hold:
+
+- **Render test per key or flow.** Drive the app with keys in `src/ui_render_tests.rs`
+  and snapshot the frame with insta. Update snapshots in the same change
+  (`cargo insta review`, or `INSTA_UPDATE=always cargo test`) and read the diff: a
+  snapshot change nobody looked at is a bug waiting.
+- **End-to-end test when it touches the terminal**, a child process or signals (attach,
+  an editor, Ctrl-C, resize, quitting): add a case to `tests/e2e.rs`, which runs the real
+  binary in tmux (in the devenv shell).
+- **Footer, help (`?`), README and skill text agree** on every key.
+- **Fits 80x24 and wide.** Nothing important is cut off at 80 columns, and the footer
+  never loses its last hints.
+- **Works with the mouse on and off.**
+- **Colour is never the only signal.** A state also has a glyph or a word (`●`, `◐`,
+  `✕`, `○`, "stopped").
+- **Coming back keeps state.** After attach, help or full-screen logs, the selection,
+  scroll and filters are where they were.
+- **The terminal is always restored** on every way out, including errors and Ctrl-C.
+- **Ctrl-C never stops a stack.** It leaves devdeck or a child view; it never runs
+  `down`, `stop` or `kill`.
+- **Show it.** Put a `devdeck snapshot --demo 120x32` frame (or a VHS recording) of the
+  changed screen in the PR or commit description.
