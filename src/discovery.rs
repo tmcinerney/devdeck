@@ -492,6 +492,45 @@ pub fn describe(root: PathBuf, runtime: Option<PathBuf>, pid: Option<i32>) -> St
     }
 }
 
+/// Whether `pid` is still devenv's manager for `runtime`: the pid file still names it,
+/// it is running, and it is devenv (on Linux, its command line names the runtime folder,
+/// as `devenv daemon-processes <runtime>/processes/daemon-config.json` does; on macOS its
+/// executable is devenv's). A manager killed outright leaves its pid file behind, and
+/// the system can hand that pid to an unrelated program, which must never be signalled.
+pub fn is_manager(pid: i32, runtime: &Path) -> bool {
+    let named = fs::read_to_string(runtime.join("processes/native-manager.pid"))
+        .ok()
+        .and_then(|t| t.trim().parse::<i32>().ok());
+    named == Some(pid) && alive(pid) && runs_devenv(pid, runtime)
+}
+
+#[cfg(target_os = "macos")]
+fn runs_devenv(pid: i32, _runtime: &Path) -> bool {
+    let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: proc_pidpath writes at most `buf.len()` bytes and returns how many.
+    let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    if n <= 0 {
+        return false;
+    }
+    buf.truncate(n as usize);
+    let path = PathBuf::from(String::from_utf8_lossy(&buf).into_owned());
+    path.file_name()
+        .is_some_and(|n| n.to_string_lossy().contains("devenv"))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn runs_devenv(pid: i32, runtime: &Path) -> bool {
+    let Ok(cmdline) = fs::read(format!("/proc/{pid}/cmdline")) else {
+        return false;
+    };
+    let cmdline = String::from_utf8_lossy(&cmdline);
+    let mut names = vec![runtime.to_path_buf()];
+    names.extend(fs::canonicalize(runtime));
+    names
+        .iter()
+        .any(|r| cmdline.contains(&*r.to_string_lossy()))
+}
+
 pub fn alive(pid: i32) -> bool {
     // SAFETY: signal 0 only checks that the process exists and can be signalled.
     pid > 0 && unsafe { libc::kill(pid, 0) } == 0
@@ -636,6 +675,57 @@ pub fn port_collisions(stacks: &[Stack]) -> BTreeMap<u16, Vec<String>> {
 mod tests {
     use super::*;
     use crate::protocol::{Phase, PortBinding};
+
+    /// A runtime folder whose pid file names `child`.
+    fn runtime_for(dir: &Path, child: &std::process::Child) -> PathBuf {
+        let procs = dir.join("processes");
+        fs::create_dir_all(&procs).unwrap();
+        fs::write(procs.join("native-manager.pid"), child.id().to_string()).unwrap();
+        dir.to_path_buf()
+    }
+
+    #[test]
+    fn a_reused_pid_is_not_the_manager() {
+        // The pid file names a live process that isn't devenv: what a manager killed
+        // outright leaves behind once the pid is reused.
+        let dir = tempfile::tempdir().unwrap();
+        let mut other = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let runtime = runtime_for(&dir.path().join("devenv-0a1b2c"), &other);
+        assert!(alive(other.id() as i32));
+        assert!(!is_manager(other.id() as i32, &runtime));
+        other.kill().unwrap();
+        other.wait().unwrap();
+    }
+
+    #[test]
+    fn the_manager_named_in_its_pid_file_is() {
+        // A stand-in manager: an executable called devenv inside the runtime folder, so
+        // both its path (macOS) and its command line (Linux) name what they should.
+        let dir = tempfile::tempdir().unwrap();
+        let rt = dir.path().join("devenv-0a1b2c");
+        fs::create_dir_all(&rt).unwrap();
+        let bin = rt.join("devenv");
+        fs::copy(
+            ["/bin/sleep", "/usr/bin/sleep"]
+                .into_iter()
+                .find(|p| Path::new(p).exists())
+                .unwrap(),
+            &bin,
+        )
+        .unwrap();
+        let mut manager = std::process::Command::new(&bin).arg("30").spawn().unwrap();
+        let runtime = runtime_for(&rt, &manager);
+        let pid = manager.id() as i32;
+        assert!(is_manager(pid, &runtime));
+        // Another pid than the file names is not.
+        assert!(!is_manager(std::process::id() as i32, &runtime));
+        manager.kill().unwrap();
+        manager.wait().unwrap();
+        assert!(!is_manager(pid, &runtime), "a dead pid is not the manager");
+    }
 
     fn proc(name: &str, phase: Phase, port: Option<u16>) -> ProcessInfo {
         ProcessInfo {

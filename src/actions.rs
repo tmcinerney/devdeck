@@ -117,8 +117,21 @@ pub fn run(target: &Target, action: &Action) -> Result<String> {
             }
         }
         Action::Terminate(pid) => {
-            // SAFETY: plain kill(2) with SIGTERM on the pid devdeck read from the
-            // manager's own pid file.
+            // Check again right before signalling: the pid file may be stale, and its
+            // pid reused by something else.
+            let runtime = target
+                .socket
+                .as_deref()
+                .and_then(|s| s.parent()?.parent())
+                .context("no runtime folder to check the manager against")?;
+            if !crate::discovery::is_manager(*pid, runtime) {
+                bail!(
+                    "pid {pid} is no longer devenv's manager (its pid file is stale), so it \
+                     wasn't signalled. Removing {} clears the stale stack.",
+                    runtime.display()
+                );
+            }
+            // SAFETY: plain kill(2) with SIGTERM on a pid just checked to be the manager.
             if unsafe { libc::kill(*pid, libc::SIGTERM) } != 0 {
                 bail!("kill {pid}: {}", std::io::Error::last_os_error());
             }
@@ -344,6 +357,33 @@ fn base64(input: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminate_never_signals_a_pid_that_is_no_longer_the_manager() {
+        let dir = tempfile::tempdir().unwrap();
+        let procs = dir.path().join("devenv-0a1b2c/processes");
+        std::fs::create_dir_all(&procs).unwrap();
+        let mut other = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = other.id() as i32;
+        std::fs::write(procs.join("native-manager.pid"), pid.to_string()).unwrap();
+        let target = Target {
+            root: dir.path().into(),
+            socket: Some(procs.join("native.sock")),
+            prefix: Vec::new(),
+        };
+        let err = run(&target, &Action::Terminate(pid)).unwrap_err();
+        assert!(
+            err.to_string().contains("no longer devenv's manager"),
+            "{err}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(
+            other.try_wait().unwrap().is_none(),
+            "the unrelated process is still running"
+        );
+        other.kill().unwrap();
+        other.wait().unwrap();
+    }
 
     #[test]
     fn stop_others_stays_inside_the_kept_stacks_group() {
