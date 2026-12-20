@@ -52,6 +52,23 @@ pub struct Stack {
     pub owner: Option<String>,
 }
 
+/// Why a running manager's socket failed, with its cause. A protocol mismatch is named
+/// only when the socket answered with something devdeck couldn't read; a refused or
+/// timed-out connection is not a version problem.
+fn socket_error(e: &anyhow::Error) -> String {
+    let io = e
+        .chain()
+        .any(|c| c.downcast_ref::<std::io::Error>().is_some());
+    if io {
+        format!("the manager is running but its socket failed: {e:#}")
+    } else {
+        format!(
+            "the manager answered in a form devdeck can't read: {e:#} (devdeck speaks the devenv {} protocol)",
+            protocol::SUPPORTED_DEVENV
+        )
+    }
+}
+
 /// What a stack is doing, from the flags discovery sets. `orphan` and `pinned` stay
 /// flags: they say where a stack came from, not whether it runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -296,10 +313,7 @@ pub fn discover_in_all(
             Ok(p) => stack.processes = p,
             Err(e) => {
                 stack.unresponsive = true;
-                stack.error = Some(format!(
-                    "the manager is running but its socket failed: {e} (devdeck speaks the devenv {} protocol)",
-                    protocol::SUPPORTED_DEVENV
-                ));
+                stack.error = Some(socket_error(&e));
             }
         }
     }
@@ -917,5 +931,18 @@ mod tests {
         );
         s.dormant = true;
         assert_eq!(s.run_state(), RunState::Dormant);
+    }
+
+    #[test]
+    fn a_refused_socket_keeps_its_cause_and_blames_no_version() {
+        let refused =
+            anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::ConnectionRefused))
+                .context("connect /tmp/x/native.sock");
+        let msg = socket_error(&refused);
+        assert!(msg.contains("refused"), "{msg}");
+        assert!(!msg.contains("protocol"), "{msg}");
+
+        let garbled = anyhow::anyhow!("unexpected reply").context("list");
+        assert!(socket_error(&garbled).contains("protocol"));
     }
 }
