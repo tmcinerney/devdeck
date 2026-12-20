@@ -384,10 +384,11 @@ fn dashboard() -> Result<()> {
     }
 }
 
-/// Run devenv's per-stack view as a child and wait for it.
-fn attach_and_return(root: &Path) -> Result<()> {
+/// Run devenv's per-stack view as a child and wait for it, on a cleared screen that
+/// starts with how to get back.
+pub(crate) fn attach_and_return(root: &Path) -> Result<()> {
     eprintln!(
-        "devdeck: attaching to {} (Ctrl-C returns to devdeck; processes keep running)",
+        "\x1b[2J\x1b[H── devdeck: attached to {}. Ctrl-C returns to devdeck; processes keep running ──",
         root.display()
     );
     // Ctrl-C reaches the whole foreground process group. Ignore it here so only the

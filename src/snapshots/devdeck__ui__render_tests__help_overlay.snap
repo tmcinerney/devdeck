@@ -41,7 +41,7 @@ expression: "frame(&app, W, 50)"
 │                   │ O                     open the process's ports one by one                    │                   │
 │                   │ W                     wait until every process settles, then summarise       │                   │
 │                   │ t                     show or hide stopped stacks you can start              │                   │
-│                   │ a                     devenv processes attach (q returns here)               │                   │
+│                   │ a                     devenv processes attach (Ctrl-C returns here)          │                   │
 │                   │ mouse                 click to select, wheel to scroll; Shift-drag selects te│                   │
 │                   │ q  esc                quit (stacks keep running)                             │                   │
 │                   │                                                                              │                   │

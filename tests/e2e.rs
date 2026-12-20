@@ -214,13 +214,25 @@ fn attach_then_ctrl_c_returns_to_the_dashboard_and_q_restores_the_terminal() {
         "the dashboard uses the alternate screen"
     );
 
+    // Some state that must survive the trip: a level filter.
+    t.keys(&["E"]);
+    t.wait_for("warnings and errors");
+
     t.keys(&["a"]);
-    t.wait_for("FAKE-ATTACH-OPEN");
+    let screen = t.wait_for("FAKE-ATTACH-OPEN");
+    assert!(
+        screen.contains("Ctrl-C returns to devdeck"),
+        "attach says how to get back:\n{screen}"
+    );
     assert_eq!(t.flag("alternate_on"), "0", "attach gets the normal screen");
 
     t.keys(&["C-c"]);
     let screen = t.wait_for("Stacks");
     assert!(screen.contains("shop"), "back on the dashboard:\n{screen}");
+    assert!(
+        screen.contains("warnings and errors") && screen.contains("back from attach"),
+        "the dashboard comes back as it was:\n{screen}"
+    );
     assert_eq!(t.flag("alternate_on"), "1");
     assert!(
         !t.screen().contains("DEVDECK-EXIT"),

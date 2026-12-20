@@ -492,11 +492,15 @@ fn event_loop(
         app.scroll = app.scroll_seen.get();
         if event::poll(Duration::from_millis(150))? {
             match event::read()? {
-                Event::Key(key) if key.kind == KeyEventKind::Press => {
-                    if let Some(exit) = app.handle_key(key) {
-                        return Ok(exit);
+                Event::Key(key) if key.kind == KeyEventKind::Press => match app.handle_key(key) {
+                    // Attach in place, so the selection, scroll and filters are where
+                    // they were when devenv's view hands the terminal back.
+                    Some(Exit::Attach(root)) if app.mode == Mode::Dashboard => {
+                        attach_here(terminal, app, &root);
                     }
-                }
+                    Some(exit) => return Ok(exit),
+                    None => {}
+                },
                 Event::Mouse(m) => {
                     if let Some(exit) = app.handle_mouse(m) {
                         return Ok(exit);
@@ -505,6 +509,23 @@ fn event_loop(
                 _ => {}
             }
         }
+    }
+}
+
+/// Hand the terminal to `devenv processes attach` for a stack, then take it back with
+/// the dashboard as it was.
+fn attach_here(terminal: &mut ratatui::DefaultTerminal, app: &mut App, root: &Path) {
+    let _ = crossterm::execute!(std::io::stdout(), DisableMouseCapture);
+    ratatui::restore();
+    let result = crate::attach_and_return(root);
+    *terminal = ratatui::init();
+    if app.mouse {
+        let _ = crossterm::execute!(std::io::stdout(), EnableMouseCapture);
+    }
+    let _ = terminal.clear();
+    match result {
+        Ok(()) => app.set_status("back from attach; the stack keeps running", false),
+        Err(e) => app.set_status(format!("attach failed: {e}"), true),
     }
 }
 
@@ -2969,7 +2990,7 @@ impl App {
             ("O", "open the process's ports one by one"),
             ("W", "wait until every process settles, then summarise"),
             ("t", "show or hide stopped stacks you can start"),
-            ("a", "devenv processes attach (q returns here)"),
+            ("a", "devenv processes attach (Ctrl-C returns here)"),
             (
                 "mouse",
                 "click to select, wheel to scroll; Shift-drag selects text",
