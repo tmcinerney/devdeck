@@ -218,6 +218,9 @@ fn run_cli(root: &Path, prefix: &[String], action: &Action) -> Result<String> {
 /// stdout and stderr are drained on their own threads while it runs: a pipe holds
 /// about 64 KB, and a child that fills one blocks until someone reads it, so waiting
 /// first and reading after would stall any command that prints more than that.
+/// How long to keep reading a command's output after it exits (see `run_captured`).
+const READ_AFTER_EXIT: Duration = Duration::from_secs(1);
+
 fn run_captured(mut cmd: Command, what: &str, deadline: Duration) -> Result<String> {
     let mut child = cmd
         .stdin(Stdio::null())
@@ -226,14 +229,28 @@ fn run_captured(mut cmd: Command, what: &str, deadline: Duration) -> Result<Stri
         .spawn()
         .map_err(|e| spawn_error(e, cmd.get_program()))
         .with_context(|| format!("run {what}"))?;
+    // Each reader keeps what it has read in a shared buffer, so the output so far can be
+    // taken without waiting for the pipe to close: a background process the command
+    // started (a daemon from `up -d`) can hold the pipe open long after it exits.
     let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (done_tx, done) = std::sync::mpsc::channel::<()>();
+        let shared = buf.clone();
         thread::spawn(move || {
-            let mut buf = Vec::new();
             if let Some(mut p) = pipe {
-                let _ = p.read_to_end(&mut buf);
+                let mut chunk = [0u8; 8192];
+                loop {
+                    match p.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(n) => shared.lock().unwrap().extend_from_slice(&chunk[..n]),
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(_) => break,
+                    }
+                }
             }
-            buf
-        })
+            let _ = done_tx.send(());
+        });
+        (buf, done)
     };
     let out = drain(child.stdout.take().map(|p| Box::new(p) as _));
     let err = drain(child.stderr.take().map(|p| Box::new(p) as _));
@@ -253,11 +270,16 @@ fn run_captured(mut cmd: Command, what: &str, deadline: Duration) -> Result<Stri
         }
         thread::sleep(Duration::from_millis(100));
     };
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.join().unwrap_or_default()),
-        String::from_utf8_lossy(&err.join().unwrap_or_default())
-    );
+    // The command has exited: give its pipes a moment to drain, then take what was read.
+    let settle = Instant::now() + READ_AFTER_EXIT;
+    let take = |(buf, done): &(
+        std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+        std::sync::mpsc::Receiver<()>,
+    )| {
+        let _ = done.recv_timeout(settle.saturating_duration_since(Instant::now()));
+        String::from_utf8_lossy(&buf.lock().unwrap()).into_owned()
+    };
+    let text = format!("{}{}", take(&out), take(&err));
     if !status.success() {
         bail!("{what} failed: {}", last_line(&text));
     }
@@ -541,5 +563,20 @@ mod tests {
             "devenv".as_ref(),
         );
         assert!(format!("{e:#}").contains("devenv isn't installed or isn't on PATH"));
+    }
+
+    #[test]
+    fn a_background_child_holding_the_pipe_does_not_hold_up_the_result() {
+        let mut cmd = Command::new("sh");
+        // The way `up -d` can leave a daemon behind: it inherits stdout and outlives us.
+        cmd.args(["-c", "echo started; sleep 20 & exit 0"]);
+        let began = Instant::now();
+        let out = run_captured(cmd, "up", Duration::from_secs(10)).unwrap();
+        assert_eq!(out, "started");
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            began.elapsed()
+        );
     }
 }
