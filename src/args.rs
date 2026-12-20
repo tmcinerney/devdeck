@@ -121,7 +121,7 @@ pub enum Cmd {
         /// Process names, as `devdeck ps` shows them.
         #[arg(required_unless_present = "all")]
         processes: Vec<String>,
-        /// Every process in the stack.
+        /// Every process in the stack that has been started (never-started ones stay so).
         #[arg(long, short = 'a', conflicts_with = "processes")]
         all: bool,
         #[command(flatten)]

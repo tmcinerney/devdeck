@@ -14,7 +14,7 @@ expression: "frame(&app, W, H)"
 │    api · fix/search-ranking      ││INFO  migrations up to date (42 applied)                                          │
 │ ● billing                     2/2││INFO  GET /health 200 2ms                                                         │
 │    main                          ││INFO  GET /api/products?page=1 200 18ms                                           │
-│ ○ docs                ┌ Restart every process in shop? ──────────────────────────────────────┐                       │
+│ ○ docs                ┌ Restart every started process in shop? ──────────────────────────────┐                       │
 │    main               │  api                                                                 │                       │
 │                       │  worker                                                              │ $1                    │
 │                       │  web                                                                 │                       │

@@ -30,6 +30,13 @@ impl std::fmt::Display for ExitStatus {
 
 impl std::error::Error for ExitStatus {}
 
+/// Whether `query` names `s` outright: its id, its name or its folder.
+fn names_exactly(s: &Stack, query: &str) -> bool {
+    s.id() == query
+        || s.name() == query
+        || std::fs::canonicalize(query).is_ok_and(|p| p == s.root || p == s.key())
+}
+
 /// Find a stack by id (`shop-login/api`), name, folder path, or a unique part of
 /// its id. Errors list the candidates.
 pub fn find_stack<'a>(stacks: &'a [Stack], query: &str) -> Result<&'a Stack> {
@@ -548,7 +555,15 @@ pub fn control(
     }
     let every: Vec<String>;
     let names = if all {
-        every = s.processes.iter().map(|p| p.name.clone()).collect();
+        // Restarting every process leaves alone the ones never started (on-demand
+        // processes): a restart would start them.
+        let restart = matches!(make(String::new()), Action::Restart(_));
+        every = s
+            .processes
+            .iter()
+            .filter(|p| !(restart && p.phase == crate::protocol::Phase::NotStarted))
+            .map(|p| p.name.clone())
+            .collect();
         &every
     } else {
         names
@@ -686,6 +701,17 @@ pub fn lifecycle(stack: Option<&str>, action: Action) -> Result<PathBuf> {
     // not: the named one, or the current folder's), so the command that runs, launch
     // prefix included, is the one it printed.
     let s = &crate::launcher::folder(stack)?;
+    // `down` stops a whole stack: a part of its id ("api") is not enough to pick one.
+    if action == Action::Down
+        && let Some(q) = stack
+        && !names_exactly(s, q)
+    {
+        bail!(
+            "{q:?} only partly matches {}; say `devdeck down {}`",
+            s.id(),
+            s.id()
+        );
+    }
     if action == Action::Down && !s.live {
         bail!("{} isn't running", s.id());
     }
@@ -948,6 +974,10 @@ mod tests {
         let err = find_stack(&s, "api").unwrap_err().to_string();
         assert!(err.contains("several"), "{err}");
         assert!(find_stack(&s, "nope").is_err());
+        // `down` needs the stack named outright, not a unique part of its id.
+        assert!(names_exactly(&s[1], "admin-ui"));
+        assert!(!names_exactly(&s[1], "admin"));
+        assert!(names_exactly(&s[0], "shop-login/api"));
     }
 
     #[test]

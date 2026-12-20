@@ -16,7 +16,7 @@ expression: "frame(&app, W, 50)"
 │    main                 │ Processes and stacks                                             │                         │
 │ ○ docs                  │   r s S          restart / stop / start the process              │                         │
 │    main                 │   S              on a stopped stack: devenv up -d                │                         │
-│                         │   R              restart every process in the stack              │ = $1                    │
+│                         │   R              restart every started process in the stack      │ = $1                    │
 │                         │   x              stop all other stacks (pinned keep running)     │                         │
 │                         │   D              devenv processes down (SIGTERM if hung)         │                         │
 │                         │   o  O           open the process's URL / each port in turn      │                         │

@@ -63,7 +63,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
         &[
             ("r s S", "restart / stop / start the process"),
             ("S", "on a stopped stack: devenv up -d"),
-            ("R", "restart every process in the stack"),
+            ("R", "restart every started process in the stack"),
             ("x", "stop all other stacks (pinned keep running)"),
             ("D", "devenv processes down (SIGTERM if hung)"),
             ("o  O", "open the process's URL / each port in turn"),
@@ -1895,9 +1895,18 @@ impl App {
             return;
         };
         let target = Target::of(s);
-        let names: Vec<String> = s.processes.iter().map(|p| p.name.clone()).collect();
+        // Processes never started stay that way: restarting would start them.
+        let names: Vec<String> = s
+            .processes
+            .iter()
+            .filter(|p| p.phase != crate::protocol::Phase::NotStarted)
+            .map(|p| p.name.clone())
+            .collect();
+        if names.is_empty() {
+            return self.set_status("nothing here has been started to restart", true);
+        }
         self.confirm = Some(Confirm {
-            title: format!("Restart every process in {}?", s.name()),
+            title: format!("Restart every started process in {}?", s.name()),
             lines: names.iter().map(|n| format!("  {n}")).collect(),
             jobs: names
                 .into_iter()

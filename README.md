@@ -185,7 +185,7 @@ Vim motions and arrow keys both work, and so does the mouse.
 | `V`, then `y` | Select lines from the highlighted one and copy them; `y` alone copies the highlighted line |
 | `r` / `s` / `S` | Restart / stop / start the selected process |
 | `S` on a stopped stack | `devenv up -d` (asks first) |
-| `R` | Restart every process in the stack (asks first) |
+| `R` | Restart every started process in the stack (asks first; never-started ones stay so) |
 | `x` | Stop every other stack's running processes, keeping their managers up so `S` starts them again; pinned stacks keep running (asks first) |
 | `D` | `devenv processes down` for the stack; for a hung manager or one whose folder is gone, SIGTERM to the manager instead (asks first) |
 | `o` / `y` | Open / copy the process's URL (over SSH, `o` copies with OSC 52); in the logs pane `y` copies log lines instead |

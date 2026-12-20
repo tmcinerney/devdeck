@@ -490,3 +490,21 @@ fn a_running_task_can_be_stopped_with_its_whole_process_group() {
     let status = child.wait().unwrap();
     assert!(!status.success(), "the task was stopped: {status}");
 }
+
+#[test]
+fn restart_all_leaves_never_started_processes_alone() {
+    let mut app = app();
+    app.handle_msg(Msg::Stacks(vec![running(
+        "/w/shop",
+        "main",
+        vec![
+            proc_("web", Phase::Ready, &[]),
+            proc_("admin", Phase::NotStarted, &[]),
+        ],
+    )]));
+    keys(&mut app, "R");
+    let c = app.confirm.as_ref().expect("R asks first");
+    let jobs: Vec<String> = c.jobs.iter().map(|(_, a)| a.describe()).collect();
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    assert!(jobs[0].contains("web"), "{jobs:?}");
+}
