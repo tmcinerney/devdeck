@@ -114,6 +114,11 @@ fn fake_manager(runtime: &Path) {
 /// one served by `fake_manager`, and a fake devenv. The pane stays open after devdeck
 /// exits and prints its exit status.
 fn start(name: &str) -> Tmux {
+    start_with(name, "")
+}
+
+/// `start`, running `devdeck ARGS`.
+fn start_with(name: &str, args: &str) -> Tmux {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let stack = root.join("shop");
@@ -178,7 +183,7 @@ fn start(name: &str) -> Tmux {
         // The wrapper shell is in the pane's foreground group, so it gets Ctrl-C too;
         // dash (Ubuntu's sh) exits on it, closing the pane. A trap keeps it waiting,
         // and handlers are reset on exec, so devdeck still starts with default SIGINT.
-        "trap : INT; env {} '{bin}'; echo DEVDECK-EXIT=$?; sleep 60",
+        "trap : INT; env {} '{bin}' {args}; echo DEVDECK-EXIT=$?; sleep 60",
         env.join(" ")
     );
     let t = Tmux {
@@ -360,4 +365,21 @@ fn shell_and_editor_borrow_the_terminal_and_give_it_back() {
     t.wait_for("DEVDECK-EXIT=0");
     assert_eq!(t.flag("alternate_on"), "0");
     assert_eq!(t.calls().trim(), "shell", "devenv calls");
+}
+
+#[test]
+fn demo_runs_without_devenv_and_never_calls_it() {
+    need_tmux!();
+    let t = start_with("demo", "demo");
+    t.wait_for("shop-checkout");
+    for key in ["S", "D", "x", "a", "r"] {
+        t.keys(&[key]);
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    t.wait_for("demo: r acts on real stacks");
+    t.keys(&["q"]);
+    t.wait_for("DEVDECK-EXIT=0");
+    assert_eq!(t.flag("alternate_on"), "0", "alternate screen left");
+    assert_eq!(t.flag("mouse_any_flag"), "0", "mouse capture released");
+    assert_eq!(t.calls(), "", "the demo ran devenv: {}", t.calls());
 }

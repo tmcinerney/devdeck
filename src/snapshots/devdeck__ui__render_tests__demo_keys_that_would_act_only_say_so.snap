@@ -1,0 +1,36 @@
+---
+source: src/ui_render_tests.rs
+expression: "frame(&app, W, H)"
+---
+ devdeck   5 stacks · 13 ready · 1 failing                                                           dev@laptop  ? help
+┌ Stacks ──────────────────────────┐┌ shop-checkout / api · feat/one-page-checkout · /home/dev/src/shop-checkout/api ──┐
+│ ● services                    3/3││ PROCESS    PHASE            RESTARTS  PORTS                                      │
+│    main · pinned                 ││▸worker     ✕ gave up 4m     5         —                                          │
+│ ● shop                        3/3││ api        ● ready 4m       1         http :8010  200                            │
+│    api · main                    ││ web        ● ready 4m       0         http :3010  200                            │
+│▸✕ shop-checkout               2/3│└ last stderr: ERROR worker exited with status 1; giving up after 5 restarts ──────┘
+│    api · feat/one-page-checkout  │┌ Logs · worker · stdout+stderr · 8 lines · following ─────────────────────────────┐
+│ ● shop-search                 3/3││INFO  connected to redis://localhost:6379                                         │
+│    api · fix/search-ranking      ││INFO  listening on queues: emails, exports, payments                              │
+│ ● billing                     2/2││INFO  job payments.confirm#77 started                                             │
+│    main                          ││Traceback (most recent call last):                                                │
+│ ○ docs                    stopped││  File "worker/handlers/checkout.py", line 88, in confirm                         │
+│    main                          ││    intent = event["payment_intent"]                                              │
+│                                  ││KeyError: 'payment_intent'                                                        │
+│                                  ││ERROR worker exited with status 1; giving up after 5 restarts                     │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+└──────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────────┘
+ r restart  S start  a attach  ? help  q quit       demo: r acts on real stacks; run devdeck where devenv stacks are up

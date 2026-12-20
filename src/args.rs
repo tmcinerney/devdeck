@@ -29,6 +29,9 @@ pub struct StackArg {
 pub enum Cmd {
     /// Open the interactive dashboard (the default).
     Ui,
+    /// Open the dashboard over made-up stacks, to try devdeck without devenv. Keys that
+    /// would act on a stack only say what they would do.
+    Demo,
     /// List stacks: running ones, shared ones, and with --all every stopped one that
     /// could be started (folders devenv is allowed in, and other worktrees of running repos).
     Ls {

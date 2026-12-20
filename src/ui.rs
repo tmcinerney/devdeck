@@ -345,9 +345,25 @@ struct App {
     all_stacks: Vec<Stack>,
     /// Notices processes that give up or crash-loop.
     alerts: crate::alerts::Watcher,
+    /// `devdeck demo`: made-up stacks, so keys that would act on a real stack, read this
+    /// machine or run devenv only say what they would do.
+    demo: bool,
 }
 
+/// Keys that act on a stack, read this machine or run devenv: inert in `devdeck demo`.
+const DEMO_INERT: &str = "rsSRxDoOWa!ibBPUet";
+
 pub fn run(mode: Mode) -> Result<Exit> {
+    start(mode, false)
+}
+
+/// The dashboard over the made-up stacks `snapshot --demo` uses, to try devdeck without
+/// devenv. Nothing is discovered, attached, probed or run.
+pub fn run_demo() -> Result<()> {
+    start(Mode::Dashboard, true).map(|_| ())
+}
+
+fn start(mode: Mode, demo: bool) -> Result<Exit> {
     use std::io::IsTerminal;
     if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
         anyhow::bail!(
@@ -355,8 +371,17 @@ pub fn run(mode: Mode) -> Result<Exit> {
         );
     }
     let (tx, rx) = mpsc::sync_channel(QUEUE);
-    spawn_refresher(tx.clone());
-    let mut app = App::new(mode, tx);
+    let mut app = App::new(mode, tx.clone());
+    if demo {
+        app.demo = true;
+        load_demo(&mut app);
+        app.set_status(
+            "demo: made-up stacks; keys that act on stacks are off",
+            false,
+        );
+    } else {
+        spawn_refresher(tx);
+    }
     let mut terminal = ratatui::init();
     // ratatui's panic hook restores the terminal; also release the mouse first.
     let previous = std::panic::take_hook();
@@ -908,6 +933,7 @@ impl App {
             inflight: HashSet::new(),
             search: None,
             typing: None,
+            demo: false,
             port_cursor: 0,
             http: HashMap::new(),
             http_checked: None,
@@ -1387,6 +1413,17 @@ impl App {
             && let Some(why) = self.blocked(c)
         {
             self.set_status(why, true);
+            return None;
+        }
+        if self.demo
+            && let KeyCode::Char(c) = key.code
+            && DEMO_INERT.contains(c)
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+        {
+            self.set_status(
+                format!("demo: {c} acts on real stacks; run devdeck where devenv stacks are up"),
+                false,
+            );
             return None;
         }
         match key.code {

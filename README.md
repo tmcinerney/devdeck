@@ -68,7 +68,8 @@ command line, so they never go stale; the Nix package installs them. Otherwise:
 `devdeck completions fish > ~/.config/fish/completions/devdeck.fish`.
 
 From source: `cargo install --path .` (or `devenv shell -- cargo build --release`).
-Then run `devdeck` for the dashboard.
+Then run `devdeck` for the dashboard, or `devdeck demo` to try it over made-up stacks
+(`nix run github:tmcinerney/devdeck -- demo` without installing anything).
 
 ## Commands
 
@@ -80,6 +81,7 @@ no manager answering).
 | Command | Does |
 |---|---|
 | `devdeck` / `devdeck ui` | The dashboard |
+| `devdeck demo` | The dashboard over made-up stacks, to try it without devenv; keys that would act on a stack only say what they would do |
 | `devdeck ls [-a]` | Stacks and their state; `-a` (`--available`) adds every stopped stack that can be started |
 | `devdeck ports [-a]` | Ports of every running stack's processes, with clashes; exits 1 if there is one |
 | `devdeck worktrees` | Every worktree of each repo with a stack: branch against main, last commit, merged/idle/changes flags, stacks |

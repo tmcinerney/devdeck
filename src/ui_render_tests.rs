@@ -879,3 +879,27 @@ fn a_process_that_logs_every_50ms_still_shows_its_logs() {
         start.elapsed()
     );
 }
+
+/// `devdeck demo`: keys that would act on a stack, read this machine or run devenv only
+/// say so, and nothing is queued; moving around still works.
+#[test]
+fn demo_keys_that_would_act_only_say_so() {
+    let mut app = demo();
+    app.demo = true;
+    frame(&app, W, H);
+    for c in DEMO_INERT.chars() {
+        keys(&mut app, &c.to_string());
+        assert!(app.confirm.is_none(), "{c} opened a confirm in the demo");
+        assert_eq!(app.pending, 0, "{c} queued an action in the demo");
+        assert!(app.panel.is_none(), "{c} opened a panel in the demo");
+        // Either the demo note, or the usual reason the key can't act here.
+        assert!(app.status.is_some(), "{c} said nothing in the demo");
+    }
+    keys(&mut app, "r");
+    let (_, text, _) = app.status.clone().expect("a status line");
+    assert!(text.starts_with("demo:"), "{text}");
+    keys(&mut app, "]");
+    let shown = frame(&app, W, H);
+    assert!(shown.contains("shop-checkout"), "{shown}");
+    insta::assert_snapshot!(frame(&app, W, H));
+}
