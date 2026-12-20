@@ -42,6 +42,22 @@ test('every dashboard frame fits its box at a legible size', async ({ page }) =>
   await page.evaluate(() => document.querySelectorAll('.tour .step').forEach((s) => (s.hidden = false)));
   // Measure with both weights of the frame font in place, never a fallback.
   await page.evaluate(() => Promise.all(['400', '700'].map((w) => document.fonts.load(`${w} 12px "JetBrains Mono"`))));
+  await page.evaluate(() => {
+    window.wideGlyphs = (pre) => {
+      const cell = parseFloat(getComputedStyle(pre).fontSize) * 0.6;
+      const odd = new Map();
+      const walk = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        for (let i = 0; i < n.length; i++) {
+          range.setStart(n, i); range.setEnd(n, i + 1);
+          const w = range.getBoundingClientRect().width;
+          if (n.data[i] !== '\n' && Math.abs(w - cell) > cell * 0.05) odd.set(n.data[i], `${(w / cell).toFixed(2)} cells`);
+        }
+      }
+      return [...odd].map(([c, w]) => `${c} U+${c.codePointAt(0).toString(16)} ${w}`).join(', ');
+    };
+  });
   const frames = await page.locator('pre.term').evaluateAll((els) => els
     .filter((e) => e.offsetParent !== null)
     .map((e) => ({
@@ -49,10 +65,12 @@ test('every dashboard frame fits its box at a legible size', async ({ page }) =>
       scroll: e.scrollWidth, width: e.clientWidth,
       font: parseFloat(getComputedStyle(e).fontSize),
       boxRight: e.getBoundingClientRect().right, viewport: document.documentElement.clientWidth,
+      // Characters drawn wider than one cell: a glyph that fell back to another font.
+      wide: e.scrollWidth > e.clientWidth + 1 ? wideGlyphs(e) : '',
     })));
   expect(frames.length).toBeGreaterThanOrEqual(7);
   for (const f of frames) {
-    expect.soft(f.scroll, `frame "${f.label}" scrolls inside its box`).toBeLessThanOrEqual(f.width + 1);
+    expect.soft(f.scroll, `frame "${f.label}" scrolls inside its box at ${f.font}px; wide glyphs: ${f.wide || 'none'}`).toBeLessThanOrEqual(f.width + 1);
     expect.soft(f.font, `frame "${f.label}" text is ${f.font}px`).toBeGreaterThanOrEqual(MIN_FRAME_PX);
     expect.soft(f.boxRight, `frame "${f.label}" runs off the screen`).toBeLessThanOrEqual(f.viewport + 1);
   }
