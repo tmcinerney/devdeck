@@ -83,7 +83,7 @@ Requires devenv 2.4+ with \`process.manager.implementation = "native";\` in each
 ## Install
 
 - Homebrew: \`brew install tmcinerney/tap/devdeck\`
-- Nix: \`nix profile add github:tmcinerney/devdeck\` (or \`nix run github:tmcinerney/devdeck -- ls\` to try it)
+- Nix: \`nix profile add github:tmcinerney/devdeck\` (or \`nix run github:tmcinerney/devdeck -- demo\` to try the dashboard over made-up stacks)
 - Binaries: https://github.com/tmcinerney/devdeck/releases
 - Agent setup: \`devdeck skill --install ~/.claude/skills\` (a stub that runs \`devdeck skill\`), or \`claude mcp add devdeck -- devdeck mcp\`
 

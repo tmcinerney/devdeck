@@ -133,8 +133,8 @@ footer a{color:var(--dim)}
         <p class="lead"><a href="https://devenv.sh">devenv</a> runs one stack per folder. With a few projects, some git worktrees and a shared database, that means a terminal tab per stack. devdeck lists every stack on the machine and shows their processes, ports and logs in one place.</p>
       </div>
       <div class="get">
-        <p class="lbl">Try it</p>
-        <div class="cmd"><pre tabindex="0">nix run github:tmcinerney/devdeck</pre><button class="copy" type="button" aria-live="polite">Copy</button></div>
+        <p class="lbl">Try it over made-up stacks, without devenv</p>
+        <div class="cmd"><pre tabindex="0">nix run github:tmcinerney/devdeck -- demo</pre><button class="copy" type="button" aria-live="polite">Copy</button></div>
         <p class="lbl">Install</p>
         <div class="cmd"><pre tabindex="0">brew install tmcinerney/tap/devdeck</pre><button class="copy" type="button" aria-live="polite">Copy</button></div>
         <p class="req">Needs devenv 2.4+ with its native process manager. Version {{version}}, macOS and Linux, MIT.</p>
