@@ -25,18 +25,39 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      # Commits that touch only the product site skip the Rust work below, but the job
+      # still runs and passes, so the checks main requires are always reported.
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          rust=true
+          if [ "$EVENT" != workflow_dispatch ] && [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ] \
+            && git fetch -q --depth=1 origin "$BASE" \
+            && ! git diff --name-only "$BASE" HEAD | grep -qvE '^(site/|\.github/workflows/site[^/]*\.yml$)'; then
+            rust=false
+            echo "Only the product site changed; skipping the Rust checks."
+          fi
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+      - if: steps.scope.outputs.rust == 'true'
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - if: steps.scope.outputs.rust == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # The end-to-end tests drive devdeck in tmux; they skip themselves without it.
       - name: Install tmux
+        if: steps.scope.outputs.rust == 'true'
         run: |
           if [ "$RUNNER_OS" = macOS ]; then brew install tmux; else sudo apt-get update -q && sudo apt-get install -y tmux; fi
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - if: steps.scope.outputs.rust == 'true'
+        run: cargo fmt --check
+      - if: steps.scope.outputs.rust == 'true'
+        run: cargo clippy --all-targets -- -D warnings
+      - if: steps.scope.outputs.rust == 'true'
+        run: cargo test
 
   nix:
     strategy:
@@ -51,11 +72,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
-        if: env.HAS_CACHIX == 'true'
+      # Commits that touch only the product site skip the Rust work below, but the job
+      # still runs and passes, so the checks main requires are always reported.
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          rust=true
+          if [ "$EVENT" != workflow_dispatch ] && [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ] \
+            && git fetch -q --depth=1 origin "$BASE" \
+            && ! git diff --name-only "$BASE" HEAD | grep -qvE '^(site/|\.github/workflows/site[^/]*\.yml$)'; then
+            rust=false
+            echo "Only the product site changed; skipping the Rust checks."
+          fi
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+      - if: steps.scope.outputs.rust == 'true'
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - if: steps.scope.outputs.rust == 'true' && env.HAS_CACHIX == 'true'
+        uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: devdeck
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
           skipPush: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
-      - run: nix flake check --print-build-logs
+      - if: steps.scope.outputs.rust == 'true'
+        run: nix flake check --print-build-logs
