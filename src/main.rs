@@ -9,6 +9,7 @@ mod groups;
 mod health;
 mod launcher;
 mod loglevel;
+mod ports;
 mod protocol;
 mod skill;
 mod theme;
@@ -174,6 +175,17 @@ enum Cmd {
         /// Print the devenv command for each stack instead of running it.
         #[arg(long, conflicts_with = "wait")]
         dry_run: bool,
+    },
+    /// List the ports of every running stack's processes, sorted by port, with clashes:
+    /// two processes on one port, or a stopped process whose port is taken. Exits 1 if
+    /// there is any.
+    Ports {
+        /// Also list ports of processes that aren't running and have no problem.
+        #[arg(long, short = 'a')]
+        all: bool,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// List every worktree of each repo that has a stack: its branch against the repo's
     /// main branch, its last commit, flags (merged, idle, uncommitted changes) and stacks.
@@ -377,6 +389,7 @@ fn main() -> Result<()> {
             ..
         } => cli::lifecycle_many(stacks, stack.stack, Action::Up, wait.then_some(timeout)),
         Cmd::Worktrees { json } => worktrees::list_cmd(json),
+        Cmd::Ports { all, json } => ports::list_cmd(json, all),
         Cmd::Tasks {
             stack,
             all,

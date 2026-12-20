@@ -1,0 +1,36 @@
+---
+source: src/ui_feature_tests.rs
+expression: "frame(&app, W, H)"
+---
+ devdeck   2 stacks · 3 ready                                                                        dev@laptop  ? help
+┌ Stacks ──────────────────────────┐┌ shop · main · /home/dev/src/shop ────────────────────────────────────────────────┐
+│▸● s┌ Ports · 3 problems ────────────────────────────────────────────────────────────────────────────────────────┐    │
+│    │      port  stack       process    name      problem                                                        │    │
+│ ◐ s│▸✕   4000  shop        docs       http      held by shop-login/storybook                                    │    │
+│    │ ●   4000  shop-login  storybook  http                                                                      │    │
+│    │ ✕   5000  shop        api        http      clash: shop-login/api                                           │────┘
+│ ⚠ :│ ✕   5000  shop-login  api        http      clash: shop/api                                                 │────┐
+│   s│ ●   5432  shop        db         postgres                                                                  │    │
+│   s│                                                                                                            │    │
+│    │                                                                                                            │    │
+│    │                                                                                                            │    │
+│    │                                                                                                            │    │
+│    │                                                                                                            │    │
+│    │                                                                                                            │    │
+│    │                                                                                                            │    │
+│    │                                                                                                            │    │
+│    │                                                                                                            │    │
+│    │                                                                                                            │    │
+│    │                                                                                                            │    │
+│    │                                                                                                            │    │
+│    │                                                                                                            │    │
+│    │                                                                                                            │    │
+│    │                                                                                                            │    │
+│    │                                                                                                            │    │
+│    │                                                                                                            │    │
+│    │                                                                                                            │    │
+│    │                                                                                                            │    │
+│    │                                                                                                            │    │
+│    └────────────────────────────────────────────────────────────────────────────────────────────────────────────┘    │
+└──────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────────┘
+ enter go to the process  o open in browser  j/k move  r re-read  esc close

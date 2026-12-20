@@ -72,6 +72,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("a", "devenv processes attach (Ctrl-C returns)"),
             ("b", "the stack's tasks: list and run them"),
             ("B", "every worktree: branch vs main, idle, merged"),
+            ("P", "every port of every stack, with clashes"),
         ],
     ),
     (
@@ -1433,6 +1434,7 @@ impl App {
             KeyCode::Char('t') => self.toggle_dormant(),
             KeyCode::Char('b') => self.open_tasks(),
             KeyCode::Char('B') => self.open_worktrees(),
+            KeyCode::Char('P') => self.open_ports(),
             KeyCode::Char('O') => self.open_next_port(),
             KeyCode::Char('?') => self.help = true,
             // Panes sit left to right (stacks, processes, logs): h/l and the arrows
@@ -2259,6 +2261,7 @@ impl App {
             add("D", "down");
             add("b", "tasks");
             add("B", "worktrees");
+            add("P", "ports");
         }
         h.retain(|(k, _)| {
             let c = k.chars().next().unwrap_or(' ');

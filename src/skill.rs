@@ -48,10 +48,13 @@ long flag names shown below in commands you write.
    (builds, installers, seeds), stopped or not; `devdeck run TASK --stack STACK` runs
    one, streaming its output, and exits with its status. `--dry-run` on `run`, `up` and
    `down` prints the exact devenv command instead, for running it yourself.
-6. **Find worktrees.** `devdeck worktrees --json` lists every worktree of each repo with
+6. **Port trouble.** `devdeck ports --json` lists every running stack's ports and
+   flags clashes (two processes on one port, or a stopped process whose port another
+   stack or program holds); it exits 1 when there is one.
+7. **Find worktrees.** `devdeck worktrees --json` lists every worktree of each repo with
    a stack: branch, commits ahead of and behind the main branch, last commit, whether
    it is merged, idle or has uncommitted changes, and its stacks.
-7. **Connect or watch.** `devdeck port PROCESS` prints its port; `devdeck events --json`
+8. **Connect or watch.** `devdeck port PROCESS` prints its port; `devdeck events --json`
    streams phase changes until interrupted; `devdeck watch --json` prints only problems
    (a process that gave up or is crash-looping).
 

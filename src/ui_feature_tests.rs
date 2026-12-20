@@ -361,3 +361,42 @@ fn a_crash_loop_shows_in_the_status_line() {
         "{footer}"
     );
 }
+
+#[test]
+fn port_map_lists_every_stack_and_flags_clashes() {
+    let mut app = app();
+    app.handle_msg(Msg::Stacks(vec![
+        running(
+            "/home/dev/src/shop",
+            "main",
+            vec![
+                proc_("api", Phase::Ready, &[("http", 5000)]),
+                proc_("db", Phase::Ready, &[("postgres", 5432)]),
+                proc_("docs", Phase::NotStarted, &[("http", 4000)]),
+            ],
+        ),
+        running(
+            "/home/dev/src/shop-login",
+            "login-fix",
+            vec![
+                proc_("api", Phase::Starting, &[("http", 5000)]),
+                proc_("storybook", Phase::Ready, &[("http", 4000)]),
+            ],
+        ),
+    ]));
+    keys(&mut app, "P");
+    let request = match &app.panel {
+        Some(panels::Panel::Ports(p)) => p.request,
+        _ => panic!("P opens the port map"),
+    };
+    let rows = crate::ports::table(&app.all_stacks);
+    app.handle_msg(Msg::Panel(panels::PanelMsg::Ports(request, rows)));
+    insta::assert_snapshot!(frame(&app, W, H));
+    let small = frame(&app, 80, 24);
+    assert!(small.contains("clash: shop-login/api"), "{small}");
+    // Enter goes to that process.
+    keys(&mut app, "jj\n");
+    assert!(app.panel.is_none());
+    assert_eq!(app.stack().map(|s| s.name()), Some("shop".into()));
+    assert_eq!(app.sel_proc.as_deref(), Some("api"));
+}

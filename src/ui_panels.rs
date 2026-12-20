@@ -1,9 +1,11 @@
-//! Overlays that sit over the dashboard: the task runner (`b`) and the worktrees (`B`). Each keeps its own
+//! Overlays that sit over the dashboard: the task runner (`b`), the worktrees (`B`) and
+//! the port map (`P`). Each keeps its own
 //! state in `App::panel` and takes every key while open; Esc or q closes it and the
 //! dashboard is as it was.
 
 use super::*;
 use crate::launcher::{self, Task};
+use crate::ports::{self, PortRow};
 use crate::worktrees::{self, Repo};
 use std::process::{Command, Stdio};
 
@@ -11,6 +13,14 @@ use std::process::{Command, Stdio};
 pub(super) enum Panel {
     Tasks(Box<Tasks>),
     Worktrees(Worktrees),
+    Ports(Ports),
+}
+
+pub(super) struct Ports {
+    /// None until the stopped processes' ports have been probed.
+    pub(super) rows: Option<Vec<PortRow>>,
+    pub(super) sel: usize,
+    pub(super) request: u64,
 }
 
 pub(super) struct Worktrees {
@@ -40,6 +50,8 @@ pub(super) enum PanelMsg {
     Done(u64, String, String, bool, String, Duration),
     /// The worktree survey, by request generation.
     Worktrees(u64, Vec<Repo>),
+    /// The port map, by request generation.
+    Ports(u64, Vec<PortRow>),
 }
 
 pub(super) struct Tasks {
@@ -89,6 +101,17 @@ impl Tasks {
 pub(super) fn hints(p: &Panel) -> Vec<(&'static str, String)> {
     let h = |k: &'static str, v: &str| (k, v.to_string());
     match p {
+        Panel::Ports(p) => {
+            let mut out = Vec::new();
+            if p.rows.as_ref().is_some_and(|r| !r.is_empty()) {
+                out.push(h("enter", "go to the process"));
+                out.push(h("o", "open in browser"));
+                out.push(h("j/k", "move"));
+            }
+            out.push(h("r", "re-read"));
+            out.push(h("esc", "close"));
+            out
+        }
         Panel::Worktrees(w) => {
             let mut out = Vec::new();
             if !w.rows().is_empty() {
@@ -203,6 +226,13 @@ impl App {
         };
         match msg {
             PanelMsg::Worktrees(request, repos) => self.worktrees_arrived(request, repos),
+            PanelMsg::Ports(request, rows) => {
+                if let Some(Panel::Ports(p)) = &mut self.panel
+                    && p.request == request
+                {
+                    p.rows = Some(rows);
+                }
+            }
             PanelMsg::List(key, generation, result) => {
                 if let Some(t) = tasks.filter(|t| t.key == key && t.request == generation) {
                     t.list = Some(result);
@@ -245,6 +275,7 @@ impl App {
         let mut t = match self.panel.take() {
             Some(Panel::Tasks(t)) => t,
             Some(Panel::Worktrees(w)) => return self.worktrees_key(w, key),
+            Some(Panel::Ports(p)) => return self.ports_key(p, key),
             None => return None,
         };
         let n = t.shown().len();
@@ -299,6 +330,57 @@ impl App {
             _ => {}
         }
         self.panel = Some(Panel::Worktrees(w));
+        None
+    }
+
+    /// `P`: every port of every running stack, with clashes. Stopped processes' ports
+    /// are probed on a thread, so the list shows once that is done (well under a second).
+    pub(super) fn open_ports(&mut self) {
+        let request = next_generation();
+        let mut rows = ports::table(&self.all_stacks);
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            if !cfg!(test) {
+                ports::probe(&mut rows);
+            }
+            let _ = tx.send(Msg::Panel(PanelMsg::Ports(request, rows)));
+        });
+        self.panel = Some(Panel::Ports(Ports {
+            rows: None,
+            sel: 0,
+            request,
+        }));
+    }
+
+    fn ports_key(&mut self, mut p: Ports, key: KeyEvent) -> Option<Exit> {
+        let n = p.rows.as_ref().map_or(0, Vec::len);
+        let row = p.rows.as_ref().and_then(|r| r.get(p.sel)).cloned();
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('P') => return None,
+            KeyCode::Down | KeyCode::Char('j') if n > 0 => p.sel = (p.sel + 1).min(n - 1),
+            KeyCode::Up | KeyCode::Char('k') => p.sel = p.sel.saturating_sub(1),
+            KeyCode::Char('r') => {
+                self.open_ports();
+                return None;
+            }
+            KeyCode::Char('o') if row.is_some() => {
+                let url = actions::url_for(row.unwrap().port);
+                match actions::open_url(&url) {
+                    Ok(m) => self.set_status(m, false),
+                    Err(e) => self.set_status(format!("open {url}: {e}"), true),
+                }
+            }
+            KeyCode::Enter => {
+                if let Some(r) = row {
+                    self.jump_to_stack(&r.key);
+                    self.sel_proc = Some(r.process);
+                    self.focus = Focus::Processes;
+                    return None;
+                }
+            }
+            _ => {}
+        }
+        self.panel = Some(Panel::Ports(p));
         None
     }
 
@@ -413,6 +495,7 @@ impl App {
         match &self.panel {
             Some(Panel::Tasks(t)) => self.draw_tasks(f, area, t),
             Some(Panel::Worktrees(w)) => self.draw_worktrees(f, area, w),
+            Some(Panel::Ports(p)) => self.draw_ports(f, area, p),
             None => {}
         }
     }
@@ -650,6 +733,114 @@ impl App {
         }
         let h = inner.height as usize;
         let skip = (sel_line + 1).saturating_sub(h);
+        f.render_widget(
+            Paragraph::new(lines.into_iter().skip(skip).collect::<Vec<_>>()),
+            inner,
+        );
+    }
+
+    fn draw_ports(&self, f: &mut Frame, area: Rect, p: &Ports) {
+        let th = &self.theme;
+        let width = area.width.saturating_sub(4).min(110);
+        let rect = centered(area, width, area.height.saturating_sub(2));
+        f.render_widget(Clear, rect);
+        let trouble = p
+            .rows
+            .iter()
+            .flatten()
+            .filter(|r| r.trouble().is_some())
+            .count();
+        let title = match trouble {
+            0 => " Ports ".to_string(),
+            n => format!(" Ports · {} ", plural(n, "problem")),
+        };
+        let block = Block::bordered()
+            .title(Span::styled(
+                title,
+                th.bold(if trouble > 0 { th.error } else { th.focus }),
+            ))
+            .border_style(th.fg(th.focus));
+        let inner = block.inner(rect);
+        f.render_widget(block, rect);
+        let width = inner.width as usize;
+        let Some(rows) = &p.rows else {
+            f.render_widget(
+                Paragraph::new("Checking which ports are taken ...").style(th.muted()),
+                inner,
+            );
+            return;
+        };
+        if rows.is_empty() {
+            f.render_widget(
+                Paragraph::new(
+                    "No running process declares a port. Stopped stacks' ports show once they run.",
+                )
+                .style(th.muted())
+                .wrap(Wrap { trim: true }),
+                inner,
+            );
+            return;
+        }
+        let sw = rows
+            .iter()
+            .map(|r| r.stack.len())
+            .max()
+            .unwrap_or(5)
+            .clamp(5, 28);
+        let pw = rows
+            .iter()
+            .map(|r| r.process.len())
+            .max()
+            .unwrap_or(7)
+            .clamp(7, 20);
+        let mut lines = vec![Line::styled(
+            format!(
+                "     {:>5}  {:<sw$}  {:<pw$}  {:<8}  problem",
+                "port", "stack", "process", "name"
+            ),
+            th.muted(),
+        )];
+        for (i, r) in rows.iter().enumerate() {
+            let sel = i == p.sel;
+            let (glyph, colour) = match (r.trouble().is_some(), r.running) {
+                (true, _) => ("✕", th.error),
+                (false, true) => ("●", th.success),
+                (false, false) => ("○", th.muted),
+            };
+            let head = format!(
+                " {:>5}  {:<sw$}  {:<pw$}  {:<8}  ",
+                r.port,
+                truncate(&r.stack, sw),
+                truncate(&r.process, pw),
+                truncate(&r.name, 8),
+            );
+            let used = head.chars().count() + 3;
+            let mut spans = vec![
+                Span::styled(if sel { "▸" } else { " " }, th.bold(th.focus)),
+                Span::styled(format!("{glyph} "), th.fg(colour)),
+                Span::styled(
+                    head,
+                    if sel {
+                        th.bold(th.focus)
+                    } else if r.running {
+                        Style::new().fg(th.text)
+                    } else {
+                        th.muted()
+                    },
+                ),
+            ];
+            match r.trouble() {
+                Some(t) => spans.push(Span::styled(
+                    truncate(&t, width.saturating_sub(used)),
+                    th.fg(th.error),
+                )),
+                None if !r.running => spans.push(Span::styled(r.phase.label(), th.muted())),
+                None => {}
+            }
+            lines.push(Line::from(spans));
+        }
+        let h = inner.height as usize;
+        let skip = (p.sel + 2).saturating_sub(h);
         f.render_widget(
             Paragraph::new(lines.into_iter().skip(skip).collect::<Vec<_>>()),
             inner,
