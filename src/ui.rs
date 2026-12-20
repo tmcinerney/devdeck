@@ -145,6 +145,8 @@ enum Msg {
     ActionDone(String, String, Result<String, String>),
     /// For the open overlay (see `panels`).
     Panel(panels::PanelMsg),
+    /// Whether devenv is installed and new enough (see `actions::devenv_check`).
+    Devenv(Result<String, String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -248,6 +250,8 @@ struct App {
     theme: Theme,
     stacks: Vec<Stack>,
     loaded: bool,
+    /// devenv's version, or why it can't be used; None until checked.
+    devenv: Option<Result<String, String>>,
     /// Selected stack, by key. When that stack goes away nothing is selected, so a
     /// keypress can't land on whichever stack slid into its place.
     sel_key: Option<PathBuf>,
@@ -380,6 +384,10 @@ fn start(mode: Mode, demo: bool) -> Result<Exit> {
             false,
         );
     } else {
+        let check = tx.clone();
+        thread::spawn(move || {
+            let _ = check.send(Msg::Devenv(actions::devenv_check()));
+        });
         spawn_refresher(tx);
     }
     catch_termination();
@@ -937,6 +945,7 @@ impl App {
             theme: Theme::from_env(),
             stacks: Vec::new(),
             loaded: false,
+            devenv: None,
             sel_key: None,
             sel_proc: None,
             focus: Focus::Processes,
@@ -1116,6 +1125,12 @@ impl App {
 
     fn handle_msg(&mut self, msg: Msg) {
         match msg {
+            Msg::Devenv(result) => {
+                if let Err(why) = &result {
+                    self.set_status(why, true);
+                }
+                self.devenv = Some(result);
+            }
             Msg::Stacks(mut stacks) => {
                 self.all_stacks = stacks.clone();
                 let dormant = stacks.iter().filter(|s| s.dormant).count();
@@ -2409,14 +2424,26 @@ impl App {
                 body,
             );
         } else if self.stacks.is_empty() {
-            f.render_widget(
-                Paragraph::new(vec![
-                    Line::from("No devenv stacks are running."),
+            let mut lines = vec![Line::from("No devenv stacks are running.")];
+            match &self.devenv {
+                Some(Err(why)) => lines
+                    .push(Line::from(format!("✕ {why}")).style(self.theme.fg(self.theme.error))),
+                _ => lines.push(
                     Line::from("Start one with `devenv up -d` in a project folder.")
                         .style(self.theme.muted()),
-                ]),
-                body,
+                ),
+            }
+            let dirs: Vec<String> = crate::config::get()
+                .runtime_dirs
+                .iter()
+                .map(|d| d.display().to_string())
+                .collect();
+            lines.push(Line::from(""));
+            lines.push(
+                Line::from(format!("Looked for running stacks in {}", dirs.join(", ")))
+                    .style(self.theme.muted()),
             );
+            f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
         } else if self.mode == Mode::Picker {
             self.draw_stacks(f, body, true);
         } else if self.logs_full {

@@ -899,3 +899,15 @@ fn demo_keys_that_would_act_only_say_so() {
     assert!(shown.contains("shop-checkout"), "{shown}");
     insta::assert_snapshot!(frame(&app, W, H));
 }
+
+#[test]
+fn nothing_running_says_when_devenv_is_missing_and_where_it_looked() {
+    let mut app = demo();
+    app.stacks.clear();
+    app.handle_msg(Msg::Devenv(Err(
+        "devenv isn't installed or isn't on PATH (install devenv from devenv.sh, or set `devenv` in devdeck's config to its full path)".into(),
+    )));
+    let text = frame(&app, 80, 24);
+    assert!(text.contains("✕ devenv isn't installed"), "{text}");
+    assert!(text.contains("Looked for running stacks in"), "{text}");
+}

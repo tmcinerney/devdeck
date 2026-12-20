@@ -122,7 +122,7 @@ pub fn hand_over(h: &Handover) -> Result<ExitStatus> {
             .status()
     };
     unsafe { libc::signal(libc::SIGINT, previous) };
-    status.with_context(|| format!("run {}", h.argv[0]))
+    status.map_err(|e| crate::actions::spawn_error(e, h.argv[0].as_ref()))
 }
 
 /// `devdeck shell [-s STACK] [-- CMD...]`: replaces this process, so the exit code is

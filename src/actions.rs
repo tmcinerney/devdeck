@@ -83,6 +83,59 @@ pub fn devenv_bin() -> String {
     crate::config::get().devenv.clone()
 }
 
+/// A failed start of `program`, worded for a person: a missing devenv says so and how to
+/// point devdeck at it, instead of a bare "No such file or directory".
+pub fn spawn_error(e: std::io::Error, program: &std::ffi::OsStr) -> anyhow::Error {
+    let program = program.to_string_lossy();
+    if e.kind() == std::io::ErrorKind::NotFound && program != devenv_bin() {
+        // A launch prefix or another tool: name it, and leave devenv out of it.
+        anyhow::anyhow!("{program} wasn't found (No such file or directory)")
+    } else if e.kind() == std::io::ErrorKind::NotFound {
+        anyhow::anyhow!(
+            "{program} isn't installed or isn't on PATH (install devenv from devenv.sh, or set `devenv` in devdeck's config to its full path)"
+        )
+    } else {
+        anyhow::Error::from(e).context(format!("run {program}"))
+    }
+}
+
+/// Whether devenv is installed and new enough to speak the protocol devdeck reads:
+/// `Ok(version)`, or why not. Runs `devenv version`, so call it off the UI thread.
+pub fn devenv_check() -> Result<String, String> {
+    let bin = devenv_bin();
+    let out = Command::new(&bin)
+        .arg("version")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| format!("{:#}", spawn_error(e, bin.as_ref())))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    devenv_version_ok(&text)
+}
+
+/// Read `devenv 2.4.0 (aarch64-darwin)` and compare it with the version devdeck speaks.
+pub fn devenv_version_ok(text: &str) -> Result<String, String> {
+    let parse = |v: &str| -> Option<(u32, u32)> {
+        let mut it = v.split('.');
+        Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+    };
+    let version = text
+        .split_whitespace()
+        .find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        .unwrap_or("");
+    let want = crate::protocol::SUPPORTED_DEVENV;
+    match (parse(version), parse(want)) {
+        (Some(have), Some(need)) if have >= need => Ok(version.to_string()),
+        (Some(_), _) => Err(format!(
+            "devenv {version} is older than {want}, the first with the process manager devdeck reads; update devenv"
+        )),
+        _ => Err(format!(
+            "couldn't tell devenv's version from {:?}",
+            text.trim()
+        )),
+    }
+}
+
 /// `prefix… devenv args…` as argv.
 pub fn with_prefix(prefix: &[String], args: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut argv = prefix.to_vec();
@@ -171,6 +224,7 @@ fn run_captured(mut cmd: Command, what: &str, deadline: Duration) -> Result<Stri
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
+        .map_err(|e| spawn_error(e, cmd.get_program()))
         .with_context(|| format!("run {what}"))?;
     let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
         thread::spawn(move || {
@@ -466,5 +520,26 @@ mod tests {
         assert!(!a.needs_folder());
         assert!(a.cli_args().is_empty());
         assert_eq!(Action::Down.cli_args(), ["processes", "down"]);
+    }
+
+    #[test]
+    fn devenv_versions_older_than_the_protocol_are_named() {
+        assert_eq!(
+            devenv_version_ok("devenv 2.4.0 (aarch64-darwin)\n"),
+            Ok("2.4.0".into())
+        );
+        assert_eq!(devenv_version_ok("devenv 2.10.1"), Ok("2.10.1".into()));
+        let old = devenv_version_ok("devenv 1.11.2 (x86_64-linux)").unwrap_err();
+        assert!(old.contains("1.11.2 is older than 2.4"), "{old}");
+        assert!(devenv_version_ok("").is_err());
+    }
+
+    #[test]
+    fn a_missing_program_says_so_in_words() {
+        let e = spawn_error(
+            std::io::Error::from(std::io::ErrorKind::NotFound),
+            "devenv".as_ref(),
+        );
+        assert!(format!("{e:#}").contains("devenv isn't installed or isn't on PATH"));
     }
 }

@@ -55,8 +55,22 @@ impl Tmux {
         }
     }
 
+    /// The devenv commands devdeck ran, leaving out the `devenv version` check made at
+    /// start: it reads, and these tests are about what acts on stacks.
     fn calls(&self) -> String {
-        std::fs::read_to_string(self.dir.path().join("calls")).unwrap_or_default()
+        std::fs::read_to_string(self.dir.path().join("calls"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| *l != "version")
+            .map(|l| format!("{l}\n"))
+            .collect()
+    }
+
+    fn version_checked(&self) -> bool {
+        std::fs::read_to_string(self.dir.path().join("calls"))
+            .unwrap_or_default()
+            .lines()
+            .any(|l| l == "version")
     }
 }
 
@@ -279,6 +293,10 @@ fn attach_then_ctrl_c_returns_to_the_dashboard_and_q_restores_the_terminal() {
 
     let calls = t.calls();
     assert_eq!(calls.trim(), "processes attach", "devenv calls: {calls}");
+    assert!(
+        t.version_checked(),
+        "devdeck checks devenv's version at start"
+    );
 }
 
 #[test]

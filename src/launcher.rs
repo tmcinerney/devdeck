@@ -154,7 +154,8 @@ pub fn tasks(root: &Path, binding: Option<&Binding>, refresh: bool) -> Result<Ve
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
-        .with_context(|| format!("run devenv in {}", root.display()))?;
+        .map_err(|e| crate::actions::spawn_error(e, crate::actions::devenv_bin().as_ref()))
+        .with_context(|| format!("in {}", root.display()))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let last = strip_ansi(err.trim())
@@ -343,7 +344,8 @@ pub fn run_cmd(stack: Option<&str>, task: &str, dry_run: bool) -> Result<()> {
         .args(&argv[1..])
         .current_dir(&root)
         .status()
-        .with_context(|| format!("run devenv in {}", root.display()))?;
+        .map_err(|e| crate::actions::spawn_error(e, argv[0].as_ref()))
+        .with_context(|| format!("in {}", root.display()))?;
     let took = elapsed(started.elapsed());
     if status.success() {
         eprintln!("devdeck: {task} done in {took}");
