@@ -68,7 +68,8 @@ long flag names shown below in commands you write.
 - A stack shown as `hung` is not answering its socket; don't act on it without asking.
 - When the user keeps groups of stacks apart (`devdeck ls --json` shows each stack's
   `group`, such as work and personal), stay inside the group you were asked about.
-- Add `--json` when you will parse output. Exit status is non-zero on failure.
+- Add `--json` when you will parse output. Exit status 1 is an answer (no match, gave
+  up, a clash); 2 is an error such as an unknown stack.
 - `devdeck config` shows the settings in effect (config file and `DEVDECK_*` variables).
 "#;
 

@@ -1,6 +1,6 @@
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, ExitCode};
 
 use anyhow::Result;
 use clap::{CommandFactory, Parser};
@@ -9,7 +9,20 @@ use devdeck::actions::{self, Action};
 use devdeck::args::{Cli, Cmd};
 use devdeck::{alerts, cli, config, jump, launcher, ports, skill, ui, worktrees};
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => match e.downcast_ref::<cli::ExitStatus>() {
+            Some(s) => ExitCode::from(s.0),
+            None => {
+                eprintln!("devdeck: {e:#}");
+                ExitCode::from(2)
+            }
+        },
+    }
+}
+
+fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.command.unwrap_or(Cmd::Ui) {
         Cmd::Ui => dashboard(),

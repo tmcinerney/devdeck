@@ -419,7 +419,11 @@ pub fn check(file: Option<&Path>) -> Result<()> {
     if !p.exists() {
         anyhow::bail!("no config file at {}", p.display());
     }
-    load(&p, &|_| None)?;
+    if let Err(e) = load(&p, &|_| None) {
+        // A broken file is the answer `--check` was asked for, not a failure to run: 1.
+        eprintln!("{e:#}");
+        return Err(crate::cli::ExitStatus(1).into());
+    }
     println!("{} is valid", p.display());
     Ok(())
 }

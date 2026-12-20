@@ -16,6 +16,20 @@ use crate::actions::{self, Action, Target};
 use crate::discovery::{self, Stack};
 use crate::protocol::{self, AttachEvent, LogStream, Phase};
 
+/// A command's chosen exit status, for an outcome that isn't an error: a search that
+/// matched nothing, an action that failed on some processes. `main` exits with it
+/// quietly; any other error exits 2, as grep does, so scripts can tell them apart.
+#[derive(Debug)]
+pub struct ExitStatus(pub u8);
+
+impl std::fmt::Display for ExitStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "exit status {}", self.0)
+    }
+}
+
+impl std::error::Error for ExitStatus {}
+
 /// Find a stack by id (`shop-login/api`), name, folder path, or a unique part of
 /// its id. Errors list the candidates.
 pub fn find_stack<'a>(stacks: &'a [Stack], query: &str) -> Result<&'a Stack> {
@@ -504,7 +518,7 @@ pub fn logs(stack: Option<&str>, q: LogQuery) -> Result<()> {
     }
     if !q.follow {
         if re.is_some() && !matched {
-            std::process::exit(1);
+            return Err(ExitStatus(1).into());
         }
         return Ok(());
     }
@@ -568,7 +582,7 @@ pub fn control(
         }
     }
     if failed {
-        std::process::exit(1);
+        return Err(ExitStatus(1).into());
     }
     Ok(())
 }
@@ -578,7 +592,7 @@ pub fn wait(stack: Option<&str>, timeout: u64, json: bool) -> Result<()> {
     let stacks = live_stacks(false);
     let s = resolve(&stacks, stack, None)?;
     if !wait_on(s, timeout, json)? {
-        std::process::exit(1);
+        return Err(ExitStatus(1).into());
     }
     Ok(())
 }
@@ -674,7 +688,7 @@ pub fn lifecycle_many(
         }
     }
     if failed {
-        std::process::exit(1);
+        return Err(ExitStatus(1).into());
     }
     Ok(())
 }

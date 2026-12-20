@@ -150,7 +150,7 @@ pub fn list_cmd(json: bool, all: bool) -> anyhow::Result<()> {
         );
     }
     if trouble {
-        std::process::exit(1);
+        return Err(crate::cli::ExitStatus(1).into());
     }
     Ok(())
 }

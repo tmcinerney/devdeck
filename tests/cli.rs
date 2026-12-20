@@ -1,0 +1,125 @@
+//! The command line against a fake devenv manager: output and exit statuses, as a script
+//! sees them. Nothing here touches a real stack, the clipboard or the network.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Command, Output};
+
+/// Serve devenv's native manager protocol for one stack with one process, `web`, from
+/// `<runtime>/devenv-c/processes/native.sock`.
+fn fake_manager(runtime: &Path) {
+    let procs = runtime.join("devenv-c/processes");
+    std::fs::create_dir_all(&procs).unwrap();
+    std::fs::write(
+        procs.join("native-manager.pid"),
+        std::process::id().to_string(),
+    )
+    .unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(procs.join("native.sock")).unwrap();
+    let web = r#"{"name":"web","phase":"ready","restart_count":0,"ports":[]}"#;
+    std::thread::spawn(move || {
+        for conn in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut conn = conn;
+                let mut req = String::new();
+                let _ = BufReader::new(&conn).read_line(&mut req);
+                let reply = if req.contains("\"list\"") {
+                    format!(r#"{{"status":"process_list","processes":[{web}]}}"#)
+                } else if req.contains("\"logs\"") {
+                    r#"{"status":"process_logs","stdout":"listening on 8000\nGET / 200","stderr":"ERROR db timeout"}"#
+                        .into()
+                } else {
+                    r#"{"status":"error","message":"not in this fake"}"#.into()
+                };
+                let _ = writeln!(conn, "{reply}");
+            });
+        }
+    });
+}
+
+struct Env {
+    _dir: tempfile::TempDir,
+    runtime: std::path::PathBuf,
+    config: std::path::PathBuf,
+}
+
+/// A temp folder with a runtime dir served by the fake manager and an empty config.
+fn env() -> Env {
+    // Short names: Unix socket paths are limited to about 100 bytes.
+    let dir = tempfile::Builder::new().prefix("dc").tempdir().unwrap();
+    let runtime = dir.path().join("r");
+    fake_manager(&runtime);
+    let config = dir.path().join("config.toml");
+    std::fs::write(&config, "").unwrap();
+    Env {
+        _dir: dir,
+        runtime,
+        config,
+    }
+}
+
+fn devdeck(env: &Env, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_devdeck"))
+        .args(args)
+        .env("DEVDECK_RUNTIME_DIRS", &env.runtime)
+        .env("DEVDECK_CONFIG", &env.config)
+        // Only the fake stack: no stopped worktrees or devenv-allowed folders from this
+        // machine.
+        .env("DEVDECK_WORKTREES", "0")
+        .env("DEVDECK_AVAILABLE", "0")
+        .env_remove("NO_COLOR")
+        .current_dir(env.runtime.parent().unwrap())
+        .output()
+        .unwrap()
+}
+
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+#[test]
+fn ps_lists_the_live_stack() {
+    let e = env();
+    let out = devdeck(&e, &["ps", "--json"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stdout).contains("\"web\""),
+        "{}",
+        text(&out.stdout)
+    );
+}
+
+#[test]
+fn grep_exits_0_on_a_match_1_on_none_and_2_on_an_error() {
+    let e = env();
+    let hit = devdeck(&e, &["logs", "web", "--grep", "timeout"]);
+    assert_eq!(hit.status.code(), Some(0), "{}", text(&hit.stderr));
+    assert!(text(&hit.stdout).contains("ERROR db timeout"));
+
+    let none = devdeck(&e, &["logs", "web", "--grep", "nothing-like-this"]);
+    assert_eq!(none.status.code(), Some(1));
+    assert!(
+        text(&none.stderr).is_empty(),
+        "no match is quiet: {}",
+        text(&none.stderr)
+    );
+
+    let err = devdeck(&e, &["logs", "no-such-process", "--grep", "x"]);
+    assert_eq!(err.status.code(), Some(2));
+    assert!(
+        text(&err.stderr).starts_with("devdeck: "),
+        "{}",
+        text(&err.stderr)
+    );
+}
+
+#[test]
+fn config_check_exits_1_on_a_broken_file() {
+    let e = env();
+    std::fs::write(&e.config, "not_a_setting = 1\n").unwrap();
+    let out = devdeck(&e, &["config", "--check"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    std::fs::write(&e.config, "").unwrap();
+    let out = devdeck(&e, &["config", "--check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+}

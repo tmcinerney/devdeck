@@ -73,7 +73,9 @@ Then run `devdeck` for the dashboard.
 ## Commands
 
 The command line follows Docker Compose (a stack is a project, a process a service), so it works for scripts and agents as well as
-people. Every listing takes `--json`, and a failed action exits non-zero.
+people. Every listing takes `--json`. Exit status 1 is an answer (no match, a process
+gave up, a port clash, a broken config under `--check`); 2 is an error (no such stack,
+no manager answering).
 
 | Command | Does |
 |---|---|
