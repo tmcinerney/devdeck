@@ -106,7 +106,8 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("m", "mouse on or off (off: drag selects text)"),
             ("e", "edit settings (config.toml) in $EDITOR"),
             ("?", "this help"),
-            ("q  esc", "quit (stacks keep running)"),
+            ("q", "quit (stacks keep running)"),
+            ("Esc", "back out: search, full screen, selection"),
         ],
     ),
 ];
@@ -1250,7 +1251,9 @@ impl App {
             return Some(Exit::Quit);
         }
         if let Some(confirm) = self.confirm.take() {
-            if matches!(key.code, KeyCode::Char('y') | KeyCode::Enter) {
+            // Enter only: y also copies a URL, so a quick double y could otherwise
+            // confirm something by accident.
+            if key.code == KeyCode::Enter {
                 for (target, action) in confirm.jobs {
                     self.run_action(target, action);
                 }
@@ -1340,7 +1343,9 @@ impl App {
                 } else if self.logs_full {
                     self.logs_full = false;
                 } else {
-                    return Some(Exit::Quit);
+                    // Esc backs out of things; it never quits, so a reflexive Esc can't
+                    // close the dashboard.
+                    self.set_status("nothing to back out of; q quits", false);
                 }
             }
             KeyCode::Char('/') if self.focus == Focus::Stacks => {
@@ -2147,7 +2152,7 @@ impl App {
         let mut h: Vec<(&'static str, String)> = Vec::new();
         let mut add = |k: &'static str, label: &str| h.push((k, label.to_string()));
         if self.confirm.is_some() {
-            add("y/enter", "confirm");
+            add("enter", "confirm");
             add("any key", "cancel");
             return h;
         }
@@ -3086,8 +3091,8 @@ impl App {
         let mut lines: Vec<Line> = c.lines.iter().map(|l| Line::from(l.as_str())).collect();
         lines.push(Line::raw(""));
         lines.push(Line::from(vec![
-            Span::styled("y", t.bold(t.focus)),
-            Span::styled(" / enter  confirm    ", t.muted()),
+            Span::styled("enter", t.bold(t.focus)),
+            Span::styled("  confirm    ", t.muted()),
             Span::styled("any other key", t.bold(t.focus)),
             Span::styled("  cancel", t.muted()),
         ]));

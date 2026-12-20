@@ -184,7 +184,7 @@ Vim motions and arrow keys both work, and so does the mouse.
 | `t` | Show or hide stopped stacks (folders devenv is allowed in, other worktrees of the same repos), so `S` can start one. With nothing running they are always shown |
 | `b` | The stack's tasks (`devenv tasks list`, cached until its devenv files change): `enter` runs one and shows its output, `r` re-reads, `a` adds devenv's own |
 | `a` | Open `devenv processes attach` for that stack; Ctrl-C there detaches and returns to the dashboard, leaving the processes running |
-| `?`, `q` | Help, quit (stacks keep running) |
+| `?`, `q` | Help, quit (stacks keep running). `Esc` only backs out (a search, full-screen logs, a selection) and never quits. Dialogs that ask first take `Enter` to confirm; any other key cancels |
 | Footer | Lists the keys for the focused pane that can act now, ending with `? help` and `q quit`. A key that can't act (`o` on a process with no port or that isn't running, `s` on a stopped one, `S` on a running one) is left out, and pressing it says why |
 | Mouse | Click a stack, tab, process or pane to select it; the wheel scrolls logs and moves through lists. Drag over log lines to copy them (whole lines, without the other panes). Hold Shift (Option in some terminals) for the terminal's own selection |
 

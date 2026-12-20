@@ -718,3 +718,21 @@ fn narrow_strip_keeps_the_selected_stacks_glyph_and_count() {
     let strip = text.lines().nth(1).unwrap();
     assert!(strip.contains("● shop 3/3"), "{strip}");
 }
+
+#[test]
+fn esc_never_quits_and_only_enter_confirms() {
+    let mut app = app_stack();
+    assert!(
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+            .is_none()
+    );
+    assert!(footer(&app, 200).contains("q quits"));
+    // R asks first; y no longer confirms.
+    keys(&mut app, "R");
+    assert!(app.confirm.is_some());
+    keys(&mut app, "y");
+    assert!(app.confirm.is_none());
+    assert!(footer(&app, 200).contains("cancelled"));
+    keys(&mut app, "R");
+    assert!(frame(&app, W, H).contains("enter  confirm"));
+}
