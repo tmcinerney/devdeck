@@ -682,28 +682,10 @@ pub fn lifecycle_many(
 /// These need an explicit stack (or the current folder); a process name never picks
 /// one. Returns the stack's folder.
 pub fn lifecycle(stack: Option<&str>, action: Action) -> Result<PathBuf> {
-    let stacks = discovery::discover();
-    // `up` also takes any devenv folder, running stack or not: the named path, or the
-    // current folder when it holds a devenv.nix.
-    if action == Action::Up {
-        let dir = match stack {
-            Some(q) => std::fs::canonicalize(q).ok(),
-            None => std::env::current_dir().ok(),
-        };
-        if let Some(dir) = dir.filter(|d| d.join("devenv.nix").is_file())
-            && !stacks.iter().any(|s| s.root == dir && s.live)
-        {
-            let target = Target {
-                root: dir.clone(),
-                socket: None,
-                prefix: Vec::new(),
-            };
-            let out = actions::run(&target, &action)?;
-            println!("{}: {} {out}", dir.display(), action.describe());
-            return Ok(dir);
-        }
-    }
-    let s = resolve(&stacks, stack, None)?;
+    // The same choice of stack as `--dry-run` makes (any devenv folder, running or
+    // not: the named one, or the current folder's), so the command that runs, launch
+    // prefix included, is the one it printed.
+    let s = &crate::launcher::folder(stack)?;
     if action == Action::Down && !s.live {
         bail!("{} isn't running", s.id());
     }
