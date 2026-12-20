@@ -737,6 +737,11 @@ mod tests {
         let mut manager = stand_in_manager(&bin);
         let runtime = runtime_for(&rt, &manager);
         let pid = manager.id() as i32;
+        // Until the child has exec'd, its command line is still this test binary's.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !is_manager(pid, &runtime) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         assert!(is_manager(pid, &runtime));
         // Another pid than the file names is not.
         assert!(!is_manager(std::process::id() as i32, &runtime));
