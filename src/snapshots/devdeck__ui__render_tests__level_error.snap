@@ -5,10 +5,10 @@ expression: "frame(&app, W, H)"
  devdeck   1 stacks · 2 ready                                                                        dev@laptop  ? help
 ┌ Stacks ──────────────────────────┐┌ app · main · /home/dev/src/app ──────────────────────────────────────────────────┐
 │▸● app                         2/2││ PROCESS     PHASE            RESTARTS  PORTS                                     │
-│    2 off · main                  ││▸api         ● ready          0         http :8000                                │
-│                                  ││ worker      ● ready          0         —                                         │
+│    2 off · main                  ││▸api         ● ready ≥0s      0         http :8000                                │
+│                                  ││ worker      ● ready ≥0s      0         —                                         │
 │                                  ││ docs        ○ not started    0         http :4000                                │
-│                                  ││ storybook   ○ stopped        0         http :6006                                │
+│                                  ││ storybook   ○ stopped ≥0s    0         http :6006                                │
 │                                  │└──────────────────────────────────────────────────────────────────────────────────┘
 │                                  │┌ Logs · api · stdout+stderr · errors · 2 of 6 lines · following ──────────────────┐
 │                                  ││ERROR payment failed  order=1042                                                  │

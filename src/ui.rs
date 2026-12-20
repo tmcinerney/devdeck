@@ -2648,10 +2648,10 @@ impl App {
                 } else {
                     t.fg(c)
                 };
-                // Show how long a process has been starting, waiting or stopping, and
-                // since when it failed: the gap between "slow" and "stuck".
+                // Show how long a process has been in its phase: ready for how long,
+                // starting how long (the gap between "slow" and "stuck"), failed since.
                 let phase_text = match age {
-                    Some((a, seen)) if wide && (p.phase.is_transient() || p.phase.is_failed()) => {
+                    Some((a, seen)) if wide && p.phase != Phase::NotStarted => {
                         // "≥" when the phase predates devdeck starting.
                         let at_least = if seen { "" } else { "≥" };
                         format!("{} {at_least}{}", p.phase.words(), short_age(a))

@@ -694,3 +694,19 @@ fn times_are_blank_for_history_and_replay_and_set_for_live_lines() {
         assert_eq!(old.len(), expect, "history {history}");
     }
 }
+
+#[test]
+fn every_phase_shows_how_long_it_has_lasted_when_wide() {
+    let mut app = app_stack();
+    let key = app.stacks[0].key();
+    let procs = app.stacks[0].processes.clone();
+    app.note_phases(&key, &procs);
+    let text = frame(&app, W, H);
+    // "≥": the phase began before devdeck was watching.
+    assert!(text.contains("● ready ≥0s"), "{text}");
+    assert!(text.contains("○ stopped ≥0s"), "{text}");
+    assert!(
+        !text.contains("not started ≥"),
+        "never started has no age:\n{text}"
+    );
+}

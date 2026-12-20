@@ -6,9 +6,9 @@ expression: "frame(&demo(), 80, 24)"
  ●services  shop  ✕shop-checkout ●shop-search ●billing ○docs
 ┌ shop / api · main · /home/dev/src/shop/api ──────────────────────────────────┐
 │ PROCESS    PHASE            RESTARTS  PORTS                                  │
-│▸api        ● ready          0         http :8000  200                        │
-│ worker     ● ready          0         —                                      │
-│ web        ● ready          0         http :3000  200                        │
+│▸api        ● ready 4m       0         http :8000  200                        │
+│ worker     ● ready 4m       0         —                                      │
+│ web        ● ready 4m       0         http :3000  200                        │
 └──────────────────────────────────────────────────────────────────────────────┘
 ┌ Logs · api · stdout+stderr · 10 lines · following ───────────────────────────┐
 │INFO  starting server on 0.0.0.0:8000                                         │
