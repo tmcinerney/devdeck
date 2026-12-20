@@ -953,3 +953,81 @@ fn a_stack_sharing_its_folder_with_another_profile_refuses_attach_and_down() {
     let err = crate::actions::run(&target, &crate::actions::Action::Down).unwrap_err();
     assert!(err.to_string().contains("devenv -P <profile>"), "{err}");
 }
+
+/// The cells of row `y` inside `pane` (borders excluded), as (reversed, fg, bg, bold).
+fn row_cells(
+    buf: &ratatui::buffer::Buffer,
+    pane: ratatui::layout::Rect,
+    y: u16,
+) -> Vec<(bool, Color, Color, bool)> {
+    use ratatui::style::Modifier;
+    (pane.x + 1..pane.x + pane.width - 1)
+        .map(|x| {
+            let c = &buf[(x, y)];
+            (
+                c.modifier.contains(Modifier::REVERSED),
+                c.fg,
+                c.bg,
+                c.modifier.contains(Modifier::BOLD),
+            )
+        })
+        .collect()
+}
+
+/// The rows of `pane` whose text contains `needle`.
+fn rows_with(buf: &ratatui::buffer::Buffer, pane: ratatui::layout::Rect, needle: &str) -> Vec<u16> {
+    (pane.y..pane.y + pane.height)
+        .filter(|&y| {
+            let line: String = (pane.x..pane.x + pane.width)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect();
+            line.contains(needle)
+        })
+        .collect()
+}
+
+#[test]
+fn the_selected_stack_and_process_are_one_even_bar_when_focused() {
+    for (w, h) in [(W, H), (80, 24), (200, 50)] {
+        for focus in [Focus::Stacks, Focus::Processes] {
+            let mut app = demo();
+            app.focus = focus;
+            let buf = draw(&app, w, h);
+            let hits = app.hits.borrow();
+            // The stack list is hidden at narrow widths (tabs stand in for it).
+            let mut panes = vec![(Focus::Processes, hits.procs_pane.unwrap(), "▸api")];
+            if let Some(p) = hits.stacks_pane {
+                panes.push((Focus::Stacks, p, "▸● shop"));
+            }
+            for (pane_focus, pane, needle) in panes {
+                let mut ys = rows_with(&buf, pane, needle);
+                assert_eq!(ys.len(), 1, "{w}x{h} {needle}");
+                // The selected stack's second line ("main · …") belongs to the bar too.
+                if pane_focus == Focus::Stacks {
+                    ys.push(ys[0] + 1);
+                }
+                for y in ys {
+                    let cells = row_cells(&buf, pane, y);
+                    // Without the stack list, the processes stand in for it.
+                    let focused = pane_focus == focus
+                        || pane_focus == Focus::Processes && hits.stacks_pane.is_none();
+                    if focused {
+                        assert!(
+                            cells
+                                .iter()
+                                .all(|&c| c == (true, Color::Reset, Color::Reset, true)),
+                            "{w}x{h} focused {needle}: row {y} is not one even bar: {cells:?}"
+                        );
+                    } else {
+                        // Unfocused: no bar, the row stays in its colours, bold.
+                        assert!(cells.iter().all(|c| !c.0), "{w}x{h} unfocused {needle}");
+                        assert!(
+                            cells.iter().any(|c| c.3),
+                            "{w}x{h} unfocused {needle} row {y}: {cells:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

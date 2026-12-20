@@ -2669,12 +2669,27 @@ impl App {
             hits.stack_rows.push((inner.y + lines.len() as u16, i));
             let (dot, color) = t.health(s.health());
             let count = s.count_label();
-            let row_style = if Some(i) == sel {
+            let selected = Some(i) == sel;
+            // The focused selection is one even reverse-video bar across the pane: its
+            // text drops its colours (reversed, each colour would become a block of its
+            // own), and both lines are padded to the full width.
+            let bar = selected && focused;
+            let row_style = if selected {
                 t.selected_in(focused)
             } else {
                 Style::new()
             };
-            let marker = if Some(i) == sel { "▸" } else { " " };
+            let plain = |style: Style| if bar { Style::new() } else { style };
+            let pad = |line: Line<'static>| -> Line<'static> {
+                if !bar {
+                    return line;
+                }
+                let gap = (inner.width as usize).saturating_sub(line.width());
+                let mut line = line;
+                line.spans.push(Span::raw(" ".repeat(gap)));
+                line
+            };
+            let marker = if selected { "▸" } else { " " };
             let name = truncate(&s.name(), name_w);
             let count_style = if s.failed_count() > 0 {
                 t.fg(t.error)
@@ -2682,15 +2697,15 @@ impl App {
                 t.muted()
             };
             lines.push(
-                Line::from(vec![
-                    Span::styled(marker, t.bold(t.focus)),
-                    Span::styled(format!("{dot} "), t.fg(color)),
+                pad(Line::from(vec![
+                    Span::styled(marker, plain(t.bold(t.focus))),
+                    Span::styled(format!("{dot} "), plain(t.fg(color))),
                     Span::styled(
                         format!("{name:<name_w$}"),
-                        if s.live { t.fg(t.text) } else { t.muted() },
+                        plain(if s.live { t.fg(t.text) } else { t.muted() }),
                     ),
-                    Span::styled(format!("{count:>7}"), count_style),
-                ])
+                    Span::styled(format!("{count:>7}"), plain(count_style)),
+                ]))
                 .style(row_style),
             );
             // Pinned stacks are shared by the others (Postgres, tracing): they always show,
@@ -2718,13 +2733,13 @@ impl App {
             if !sub.is_empty() {
                 hits.stack_rows.push((inner.y + lines.len() as u16, i));
                 lines.push(
-                    Line::from(Span::styled(
+                    pad(Line::from(Span::styled(
                         format!(
                             "    {}",
                             truncate(&sub, (inner.width as usize).saturating_sub(4))
                         ),
-                        t.muted(),
-                    ))
+                        plain(t.muted()),
+                    )))
                     .style(row_style),
                 );
             }
@@ -2793,7 +2808,9 @@ impl App {
         self.draw_procs(
             f,
             top,
-            self.focus == Focus::Processes || self.focus == Focus::Stacks && area.width < WIDE,
+            // Below WIDE the stack list is hidden and the processes stand in for it. That
+            // is the whole frame's width: this pane is narrower than the frame.
+            self.focus == Focus::Processes || self.focus == Focus::Stacks && f.area().width < WIDE,
             wide,
         );
         self.draw_logs(f, bottom, self.focus == Focus::Logs);
@@ -2876,9 +2893,15 @@ impl App {
         }
 
         let procs = self.procs();
+        let selected = self.proc_index();
         let rows: Vec<Row> = procs
             .iter()
-            .map(|p| {
+            .enumerate()
+            .map(|(i, p)| {
+                // The focused row is a reverse-video bar; its cells drop their colours so
+                // the bar is even (reversed, each colour would become a block of its own).
+                let bar = focused && selected == Some(i);
+                let plain = |style: Style| if bar { Style::new() } else { style };
                 let (dot, c) = t.phase(p.phase);
                 let ports = if wide {
                     p.ports
@@ -2926,14 +2949,17 @@ impl App {
                 let off = matches!(p.phase, Phase::NotStarted | Phase::Stopped);
                 let name_style = if off { t.muted() } else { t.fg(t.text) };
                 Row::new(vec![
-                    Cell::from(Span::styled(p.name.clone(), name_style)),
+                    Cell::from(Span::styled(p.name.clone(), plain(name_style))),
                     Cell::from(Line::from(vec![
-                        Span::styled(format!("{dot} "), t.fg(c)),
-                        Span::styled(phase_text, phase_style),
+                        Span::styled(format!("{dot} "), plain(t.fg(c))),
+                        Span::styled(phase_text, plain(phase_style)),
                     ])),
-                    Cell::from(Span::styled(p.restart_count.to_string(), restarts_style)),
+                    Cell::from(Span::styled(
+                        p.restart_count.to_string(),
+                        plain(restarts_style),
+                    )),
                     Cell::from({
-                        let mut spans = vec![Span::styled(ports, t.fg(t.link))];
+                        let mut spans = vec![Span::styled(ports, plain(t.fg(t.link)))];
                         for b in &p.ports {
                             if let Some(h) = self.http.get(&(s.key(), p.name.clone(), b.port)) {
                                 let style = if h.is_bad() {
@@ -2941,7 +2967,7 @@ impl App {
                                 } else {
                                     t.muted()
                                 };
-                                spans.push(Span::styled(format!("  {}", h.label()), style));
+                                spans.push(Span::styled(format!("  {}", h.label()), plain(style)));
                             }
                         }
                         Line::from(spans)
