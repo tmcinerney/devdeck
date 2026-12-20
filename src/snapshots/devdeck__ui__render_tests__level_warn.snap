@@ -10,7 +10,7 @@ expression: "frame(&app, W, H)"
 │                                  ││ docs        ○ not_started    0         http :4000                                │
 │                                  ││ storybook   ○ stopped        0         http :6006                                │
 │                                  │└──────────────────────────────────────────────────────────────────────────────────┘
-│                                  │┌ Logs · api · stdout+stderr · warnings and errors · following ────────────────────┐
+│                                  │┌ Logs · api · stdout+stderr · warnings and errors · 3 of 6 lines · following ─────┐
 │                                  ││[WARNING] Reloader is on. Use in development only!                                │
 │                                  ││ERROR payment failed  order=1042                                                  │
 │                                  ││ERROR could not reach the queue: connection refused                               │

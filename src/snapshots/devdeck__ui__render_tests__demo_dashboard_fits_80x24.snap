@@ -10,7 +10,7 @@ expression: "frame(&demo(), 80, 24)"
 │ worker     ● ready          0         —                                      │
 │ web        ● ready          0         http :3000  200                        │
 └──────────────────────────────────────────────────────────────────────────────┘
-┌ Logs · api · stdout+stderr · following ──────────────────────────────────────┐
+┌ Logs · api · stdout+stderr · 10 lines · following ───────────────────────────┐
 │INFO  starting server on 0.0.0.0:8000                                         │
 │INFO  migrations up to date (42 applied)                                      │
 │INFO  GET /health 200 2ms                                                     │

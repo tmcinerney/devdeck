@@ -66,6 +66,10 @@ in
         ports = opt (types.listOf types.str) "Port names that get an HTTP check.";
         path = opt types.str "Path requested by the HTTP check.";
       };
+      logs = {
+        history = opt types.ints.unsigned "Lines per process read from devenv's log when the dashboard first shows a stack.";
+        keep = opt types.ints.positive "Lines per process kept in memory while the dashboard is open (at least history).";
+      };
     };
 
     skillDirs = mkOption {

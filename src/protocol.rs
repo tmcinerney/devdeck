@@ -243,15 +243,61 @@ pub fn parse_list(line: &str) -> Result<Vec<ProcessInfo>> {
 }
 
 /// Open a live attach stream: a snapshot, then status changes and log lines. Read-only.
-pub fn attach(socket: &Path) -> Result<impl Iterator<Item = Result<AttachEvent>>> {
+pub fn attach(socket: &Path) -> Result<Attach> {
     let mut stream = connect(socket, Duration::from_millis(1500))?;
     stream.write_all(b"{\"command\":\"attach\"}\n")?;
     // The stream stays open for as long as the manager runs; block on reads.
     stream.set_read_timeout(None)?;
-    Ok(BufReader::new(stream).lines().map(|line| {
-        let line = line?;
-        serde_json::from_str::<AttachEvent>(&line).context("parse attach event")
-    }))
+    Ok(Attach {
+        reader: BufReader::new(stream),
+        pending: String::new(),
+    })
+}
+
+/// A live attach stream. devenv sends a snapshot, then replays the last lines of each
+/// log in one burst, then sends status changes and log lines as they happen.
+pub struct Attach {
+    reader: BufReader<UnixStream>,
+    /// A line cut short by a timeout, finished by the next read.
+    pending: String,
+}
+
+impl Attach {
+    /// The next event, or `None` when nothing arrives within `quiet` (with `Some`) or
+    /// the stream ends. Errors end the stream too.
+    pub fn next_within(&mut self, quiet: Option<Duration>) -> Option<Result<AttachEvent>> {
+        if self.reader.get_ref().set_read_timeout(quiet).is_err() {
+            return None;
+        }
+        loop {
+            match self.reader.read_line(&mut self.pending) {
+                Ok(0) => return None,
+                Ok(_) if !self.pending.ends_with('\n') => continue,
+                Ok(_) => {
+                    let line = std::mem::take(&mut self.pending);
+                    return Some(
+                        serde_json::from_str::<AttachEvent>(&line).context("parse attach event"),
+                    );
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    return None;
+                }
+                Err(e) => return Some(Err(e.into())),
+            }
+        }
+    }
+}
+
+impl Iterator for Attach {
+    type Item = Result<AttachEvent>;
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_within(None)
+    }
 }
 
 #[cfg(test)]

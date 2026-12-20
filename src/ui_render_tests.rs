@@ -307,3 +307,131 @@ fn empty_log_panes_say_why_and_what_to_press() {
     let text = logs_text(&app);
     assert!(text.contains("app is stopped. S starts it."), "{text}");
 }
+
+/// A manager on a Unix socket that speaks enough of devenv's protocol: `list`, `logs`
+/// (the last `lines` of each stream) and `attach` (a snapshot, then a short replay).
+fn fake_manager(dir: &Path, stdout: Vec<String>, replay: Vec<&'static str>) -> PathBuf {
+    use std::io::{BufRead, BufReader, Write};
+    let sock = dir.join("native.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { return };
+            let mut req = String::new();
+            BufReader::new(&conn).read_line(&mut req).unwrap();
+            let req: serde_json::Value = serde_json::from_str(&req).unwrap();
+            let proc_ = r#"{"name":"api","phase":"ready","restart_count":0,"ports":[]}"#;
+            match req["command"].as_str().unwrap() {
+                "list" => {
+                    writeln!(conn, r#"{{"status":"process_list","processes":[{proc_}]}}"#).unwrap();
+                }
+                "logs" => {
+                    let n = req["lines"].as_u64().unwrap() as usize;
+                    let tail = &stdout[stdout.len().saturating_sub(n)..];
+                    let reply = serde_json::json!({
+                        "status": "process_logs",
+                        "stdout": tail.join("\n"),
+                        "stderr": "",
+                    });
+                    writeln!(conn, "{reply}").unwrap();
+                }
+                "attach" => {
+                    // devenv's order: the snapshot, then its replay in one burst.
+                    writeln!(conn, r#"{{"event":"snapshot","processes":[{proc_}]}}"#).unwrap();
+                    for line in &replay {
+                        let ev = serde_json::json!({
+                            "event": "log", "name": "api", "stream": "stdout", "line": line,
+                        });
+                        writeln!(conn, "{ev}").unwrap();
+                    }
+                    // Hold the stream open like a live manager.
+                    thread::sleep(Duration::from_secs(30));
+                }
+                other => panic!("unexpected {other}"),
+            }
+        }
+    });
+    sock
+}
+
+#[test]
+fn opening_a_stack_loads_its_history_not_just_devenvs_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let history: Vec<String> = (1..=500).map(|i| format!("line {i}")).collect();
+    // devenv replays its last lines (here 3), one newer than the read saw.
+    let sock = fake_manager(
+        dir.path(),
+        history,
+        vec!["line 499", "line 500", "line 501"],
+    );
+    let (tx, rx) = mpsc::sync_channel(QUEUE);
+    let key = PathBuf::from("/fake");
+    spawn_attach(tx, key.clone(), 1, sock, 400);
+
+    let mut app = app_stack();
+    let stack_key = app.stacks[0].key();
+    app.attached.insert(stack_key.clone(), 1);
+    app.logs_live.remove(&stack_key);
+    let until = Instant::now() + Duration::from_secs(10);
+    while !app.logs_live.contains(&stack_key) && Instant::now() < until {
+        if let Ok(msg) = rx.recv_timeout(Duration::from_millis(100)) {
+            // Route the fake stack's events to the test stack.
+            let msg = match msg {
+                Msg::Backlog(_, g, l) => Msg::Backlog(stack_key.clone(), g, l),
+                Msg::Attach(_, g, e) => Msg::Attach(stack_key.clone(), g, e),
+                other => other,
+            };
+            app.handle_msg(msg);
+        }
+    }
+    let texts: Vec<&str> = app.logs[&(stack_key.clone(), "api".to_string())]
+        .iter()
+        .map(|l| l.text.as_str())
+        .collect();
+    // app_stack's own 6 api lines come first; then 101..=500 read, then 501 replayed.
+    let loaded = &texts[6..];
+    assert_eq!(loaded.len(), 401, "400 read + 1 newer, nothing twice");
+    assert_eq!(loaded[0], "line 101");
+    assert_eq!(loaded[400], "line 501");
+    assert!(
+        frame(&app, W, H).contains("407 lines"),
+        "{}",
+        frame(&app, W, H)
+    );
+}
+
+#[test]
+fn page_keys_and_the_wheel_reach_the_oldest_line() {
+    let mut app = app_stack();
+    let key = (app.stacks[0].key(), "api".to_string());
+    for i in 0..300 {
+        app.push_log(key.clone(), LogStream::Stdout, format!("old {i}"));
+    }
+    app.focus = Focus::Logs;
+    frame(&app, W, H);
+    for _ in 0..50 {
+        app.handle_key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE));
+        frame(&app, W, H);
+    }
+    let text = frame(&app, W, H);
+    assert!(
+        text.contains("Booting worker"),
+        "PgUp reaches the oldest line"
+    );
+    // Paging past the top costs nothing: one PgDn leaves the top.
+    app.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+    assert!(!frame(&app, W, H).contains("Booting worker"));
+    app.handle_key(KeyEvent::new(KeyCode::Char('G'), KeyModifiers::NONE));
+    assert!(frame(&app, W, H).contains("old 299"));
+}
+
+#[test]
+fn logs_title_counts_lines_and_what_a_filter_hides() {
+    let mut app = app_stack();
+    assert!(frame(&app, W, H).contains("· 6 lines ·"));
+    keys(&mut app, "E");
+    assert!(frame(&app, W, H).contains("· 3 of 6 lines ·"));
+    assert_eq!(thousands(1834), "1,834");
+    assert_eq!(thousands(1_000_000), "1,000,000");
+    assert_eq!(thousands(12), "12");
+}

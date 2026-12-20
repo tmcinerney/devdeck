@@ -10,7 +10,7 @@ expression: "frame(&app_stack(), W, H)"
 │                                  ││ docs        ○ not_started    0         http :4000                                │
 │                                  ││ storybook   ○ stopped        0         http :6006                                │
 │                                  │└──────────────────────────────────────────────────────────────────────────────────┘
-│                                  │┌ Logs · api · stdout+stderr · following ──────────────────────────────────────────┐
+│                                  │┌ Logs · api · stdout+stderr · 6 lines · following ────────────────────────────────┐
 │                                  ││[2026-01-02 10:00:00] [INFO] Booting worker with pid 42                           │
 │                                  ││DEBUG cache warmed in 12ms                                                        │
 │                                  ││[WARNING] Reloader is on. Use in development only!                                │

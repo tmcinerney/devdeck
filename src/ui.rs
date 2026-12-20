@@ -33,7 +33,6 @@ use crate::health::{self, Http};
 use crate::protocol::{self, AttachEvent, LogStream, Phase, ProcessInfo};
 use crate::theme::{DARK, Theme};
 
-const LOG_CAP: usize = 2000;
 /// Longest log line kept; longer lines are cut so one runaway line can't eat memory.
 const LINE_CAP: usize = 2000;
 /// Messages queued from background threads before producers wait (backpressure).
@@ -60,6 +59,8 @@ enum Msg {
     /// Events from an attach stream: the stack key and the stream's generation.
     Attach(PathBuf, u64, AttachEvent),
     AttachClosed(PathBuf, u64),
+    /// A stack's history, read when its attach stream opened, oldest first.
+    Backlog(PathBuf, u64, Vec<crate::backlog::Entry>),
     /// HTTP check results: (stack key, process, port) and what came back.
     Http(Vec<(HttpKey, Http)>),
     /// An action finished: its in-flight id, description and result.
@@ -218,6 +219,8 @@ struct App {
     min_level: crate::loglevel::MinLevel,
     /// Log panes cleared with c or C that have had no line since.
     cleared: std::collections::HashSet<LogKey>,
+    /// Lines kept per process (`logs.keep`).
+    keep: usize,
     /// Stacks whose attach stream closed, with the manager pid they had, so the reattach
     /// can say whether the stack restarted (fresh lines) or only the stream dropped.
     detached: HashMap<PathBuf, Option<i32>>,
@@ -558,18 +561,90 @@ fn spawn_refresher(tx: SyncSender<Msg>) {
     });
 }
 
-fn spawn_attach(tx: SyncSender<Msg>, key: PathBuf, generation: u64, socket: PathBuf) {
+/// How long a pause ends devenv's replay burst after the snapshot.
+const REPLAY_QUIET: Duration = Duration::from_millis(250);
+
+/// Follow a stack's attach stream on a thread. With `history` above zero, first read
+/// that many lines per process and stream; then, since devenv's replay of its last 50
+/// lines follows the snapshot in one burst, collect that burst, merge it with what was
+/// read (see `backlog`) and send the result ahead of the snapshot, so every line before
+/// the snapshot is history and nothing shows twice.
+fn spawn_attach(
+    tx: SyncSender<Msg>,
+    key: PathBuf,
+    generation: u64,
+    socket: PathBuf,
+    history: usize,
+) {
     thread::spawn(move || {
-        if let Ok(events) = protocol::attach(&socket) {
+        let read: Vec<crate::backlog::Read> = if history == 0 {
+            Vec::new()
+        } else {
+            protocol::list(&socket)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|p| {
+                    let (out, err) = protocol::logs(&socket, &p.name, history).ok()?;
+                    Some(crate::backlog::Read {
+                        name: p.name,
+                        stdout: crate::backlog::lines(&out),
+                        stderr: crate::backlog::lines(&err),
+                    })
+                })
+                .collect()
+        };
+        let send = |ev| tx.send(Msg::Attach(key.clone(), generation, ev)).is_ok();
+        if let Ok(mut events) = protocol::attach(&socket) {
+            if history > 0 {
+                let Some(Ok(first)) = events.next() else {
+                    let _ = tx.send(Msg::AttachClosed(key, generation));
+                    return;
+                };
+                let mut replay = Vec::new();
+                let mut held = Vec::new();
+                while let Some(Ok(ev)) = events.next_within(Some(REPLAY_QUIET)) {
+                    match ev {
+                        AttachEvent::Log { name, stream, line } => {
+                            replay.push((name, stream, line))
+                        }
+                        other => held.push(other),
+                    }
+                }
+                let lines = crate::backlog::merge(read, replay);
+                if tx
+                    .send(Msg::Backlog(key.clone(), generation, lines))
+                    .is_err()
+                {
+                    return;
+                }
+                for ev in std::iter::once(first).chain(held) {
+                    if !send(ev) {
+                        return;
+                    }
+                }
+            }
             for ev in events {
                 let Ok(ev) = ev else { break };
-                if tx.send(Msg::Attach(key.clone(), generation, ev)).is_err() {
+                if !send(ev) {
                     return;
                 }
             }
         }
         let _ = tx.send(Msg::AttachClosed(key, generation));
     });
+}
+
+/// 1834 -> "1,834".
+fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 fn hostname() -> String {
@@ -608,6 +683,7 @@ impl App {
             attach_gen: 0,
             min_level: Default::default(),
             cleared: Default::default(),
+            keep: crate::config::get().logs.keep.max(1),
             detached: HashMap::new(),
             phase_since: HashMap::new(),
             inflight: HashSet::new(),
@@ -745,7 +821,7 @@ impl App {
         self.log_seq += 1;
         let seq = self.log_seq;
         let buf = self.logs.entry(key).or_default();
-        if buf.len() >= LOG_CAP {
+        while buf.len() >= self.keep {
             buf.pop_front();
         }
         buf.push_back(LogLine {
@@ -829,10 +905,14 @@ impl App {
                         .collect();
                     for (key, sock, pid) in live {
                         if !self.attached.contains_key(&key) {
+                            // History is read once per manager; a reconnect to the same
+                            // one only gets devenv's short replay.
+                            let mut history = crate::config::get().logs.history;
                             if let Some(old) = self.detached.remove(&key) {
                                 // Same manager: devenv replays its last lines, some already
                                 // shown. A new manager: everything it replays is new.
                                 let seam = if old == pid {
+                                    history = 0;
                                     "── devdeck reconnected; the last lines above may repeat ──"
                                 } else {
                                     "── stack restarted ──"
@@ -841,7 +921,7 @@ impl App {
                             }
                             self.attach_gen += 1;
                             self.attached.insert(key.clone(), self.attach_gen);
-                            spawn_attach(self.tx.clone(), key, self.attach_gen, sock);
+                            spawn_attach(self.tx.clone(), key, self.attach_gen, sock, history);
                         }
                     }
                 }
@@ -852,7 +932,7 @@ impl App {
                 }
                 match ev {
                     AttachEvent::Snapshot { processes } => {
-                        // devenv replays recent lines before the snapshot; later ones are live.
+                        // Lines before the snapshot are history; later ones are live.
                         self.logs_live.insert(key.clone());
                         self.note_phases(&key, &processes);
                         if let Some(s) = self.stacks.iter_mut().find(|s| s.key() == key) {
@@ -872,6 +952,14 @@ impl App {
                         self.push_log((key, name), stream, line);
                     }
                     AttachEvent::Other => {}
+                }
+            }
+            Msg::Backlog(key, generation, lines) => {
+                if self.attached.get(&key) != Some(&generation) {
+                    return;
+                }
+                for (name, stream, line) in lines {
+                    self.push_log((key.clone(), name), stream, line);
                 }
             }
             Msg::AttachClosed(key, generation) => {
@@ -1128,8 +1216,8 @@ impl App {
             KeyCode::Char(']') => self.step_stack(1),
             KeyCode::Down | KeyCode::Char('j') => self.move_sel(1, narrow),
             KeyCode::Up | KeyCode::Char('k') => self.move_sel(-1, narrow),
-            KeyCode::PageUp => self.scroll = self.scroll.saturating_add(10),
-            KeyCode::PageDown => self.scroll = self.scroll.saturating_sub(10),
+            KeyCode::PageUp => self.scroll_logs(self.page()),
+            KeyCode::PageDown => self.scroll_logs(-self.page()),
             KeyCode::Char('G') => self.scroll = 0,
             // Enter drills in: stack -> its processes -> that process's logs -> full screen.
             KeyCode::Enter => match self.focus {
@@ -1195,11 +1283,7 @@ impl App {
                 let up = m.kind == MouseEventKind::ScrollUp;
                 if inside(hits.logs_pane, x, y) {
                     self.focus = Focus::Logs;
-                    self.scroll = if up {
-                        self.scroll.saturating_add(3)
-                    } else {
-                        self.scroll.saturating_sub(3)
-                    };
+                    self.scroll_logs(if up { 3 } else { -3 });
                 } else if inside(hits.stacks_pane, x, y) || hits.tabs_y == Some(y) {
                     self.step_stack(if up { -1 } else { 1 });
                 } else if inside(hits.procs_pane, x, y) {
@@ -1347,11 +1431,7 @@ impl App {
                 }
             }
             Focus::Logs => {
-                self.scroll = if delta < 0 {
-                    self.scroll.saturating_add(1)
-                } else {
-                    self.scroll.saturating_sub(1)
-                };
+                self.scroll_logs(-delta);
             }
         }
     }
@@ -1510,6 +1590,18 @@ impl App {
             .unwrap_or_default()
     }
 
+    /// One screen of log rows: what PgUp and PgDn move everywhere.
+    fn page(&self) -> isize {
+        self.log_height.get().max(1) as isize
+    }
+
+    /// Scroll the logs pane up (positive) or down by rows, from where the last frame
+    /// actually showed, so scrolling past the oldest line and back costs nothing.
+    fn scroll_logs(&mut self, rows: isize) {
+        let from = self.scroll_seen.get().min(self.scroll) as isize;
+        self.scroll = (from + rows).max(0) as usize;
+    }
+
     /// Vim motions in the logs: j/k move a highlighted line, gg and G jump to the
     /// oldest and newest (G follows again), Ctrl-d/u move half a screen, V starts a
     /// selection that y copies, Esc drops the cursor. Returns whether it used the key.
@@ -1522,8 +1614,8 @@ impl App {
             KeyCode::Char('k') | KeyCode::Up if !ctrl => -1,
             KeyCode::Char('d') if ctrl => half,
             KeyCode::Char('u') if ctrl => -half,
-            KeyCode::PageDown => half * 2,
-            KeyCode::PageUp => -half * 2,
+            KeyCode::PageDown => self.page(),
+            KeyCode::PageUp => -self.page(),
             KeyCode::Char('g') if !g => {
                 self.pending_g = true;
                 return true;
@@ -2322,6 +2414,21 @@ impl App {
         Some((p.name.clone(), lines))
     }
 
+    /// Lines held for the logs pane's view, before any filter.
+    fn held_lines(&self) -> usize {
+        let Some(s) = self.stack() else { return 0 };
+        let count = |name: &str| {
+            self.logs
+                .get(&(s.key(), name.to_string()))
+                .map_or(0, |b| b.len())
+        };
+        if self.all_logs {
+            s.processes.iter().map(|p| count(&p.name)).sum()
+        } else {
+            self.proc().map_or(0, |p| count(&p.name))
+        }
+    }
+
     /// Why the logs pane is empty, and what to press: an empty pane must never look like
     /// a hang.
     fn empty_logs_reason(&self) -> String {
@@ -2335,11 +2442,7 @@ impl App {
                 .map(|p| vec![p.name.clone()])
                 .unwrap_or_default()
         };
-        let held: usize = names
-            .iter()
-            .filter_map(|n| self.logs.get(&(s.key(), n.clone())))
-            .map(|b| b.len())
-            .sum();
+        let held = self.held_lines();
         if held > 0 {
             let mut how = Vec::new();
             if self.search.is_some() {
@@ -2418,8 +2521,14 @@ impl App {
             Some(q) => format!(" · /{q}"),
             None => String::new(),
         };
+        let held = self.held_lines();
+        let count = if lines.len() == held {
+            format!("{} lines", thousands(held))
+        } else {
+            format!("{} of {} lines", thousands(lines.len()), thousands(held))
+        };
         let title = format!(
-            " Logs · {label} · {}{}{search} · {follow} ",
+            " Logs · {label} · {}{}{search} · {count} · {follow} ",
             self.filter.label(),
             self.min_level.label()
         );

@@ -21,6 +21,14 @@ struct File {
     stuck_after_secs: Option<u64>,
     open_ports: Option<Vec<String>>,
     http: Option<HttpFile>,
+    logs: Option<LogsFile>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LogsFile {
+    history: Option<usize>,
+    keep: Option<usize>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -58,6 +66,7 @@ pub struct Config {
     /// Port names `o` and `y` prefer, in order; otherwise the first port.
     pub open_ports: Vec<String>,
     pub http: Http,
+    pub logs: Logs,
     /// Where the file was read from, if one exists.
     pub file: Option<PathBuf>,
     /// Where each setting came from, by key.
@@ -73,6 +82,14 @@ pub struct Http {
     pub ports: Vec<String>,
     /// The path requested.
     pub path: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Logs {
+    /// Lines per process read from devenv's log when a stack is first shown.
+    pub history: usize,
+    /// Lines per process kept in memory; at least `history`.
+    pub keep: usize,
 }
 
 impl Config {
@@ -261,6 +278,11 @@ fn load(path: &Path, env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result
     from_file("http.timeout_ms", http_file.timeout_ms.is_some());
     from_file("http.ports", http_file.ports.is_some());
     from_file("http.path", http_file.path.is_some());
+    let logs_file = file.logs.unwrap_or_default();
+    from_file("logs.history", logs_file.history.is_some());
+    from_file("logs.keep", logs_file.keep.is_some());
+    let history = logs_file.history.unwrap_or(2000);
+    let keep = logs_file.keep.unwrap_or(10_000).max(history).max(1);
 
     let path_req = http_file.path.unwrap_or_else(|| "/".into());
     if !path_req.starts_with('/') {
@@ -285,6 +307,7 @@ fn load(path: &Path, env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result
                 .unwrap_or_else(|| ["http", "ui", "web"].map(String::from).to_vec()),
             path: path_req,
         },
+        logs: Logs { history, keep },
         file: found,
         sources,
     })
@@ -323,6 +346,13 @@ pub const TEMPLATE: &str = r#"# devdeck settings. Every key is optional; DEVDECK
 # timeout_ms = 800
 # ports = ["http", "ui", "web"]
 # path = "/"
+
+[logs]
+# Lines per process read from devenv's log when the dashboard first shows a stack
+# (devenv itself replays only the last 50).
+# history = 2000
+# Lines per process kept while the dashboard is open; at least `history`.
+# keep = 10000
 "#;
 
 /// `devdeck config`: print the effective settings.
@@ -386,6 +416,8 @@ pub fn show(json: bool) -> Result<()> {
         ("http.timeout_ms", c.http.timeout_ms.to_string()),
         ("http.ports", list(&c.http.ports)),
         ("http.path", format!("{:?}", c.http.path)),
+        ("logs.history", c.logs.history.to_string()),
+        ("logs.keep", c.logs.keep.to_string()),
     ];
     for (k, v) in rows {
         println!("{k:<20} = {v:<40}  # {}", src(k));
@@ -457,5 +489,22 @@ mod tests {
         let p = dir.path().join("c.toml");
         std::fs::write(&p, "notfy = false\n").unwrap();
         assert!(load(&p, &no_env).is_err());
+    }
+}
+
+#[cfg(test)]
+mod logs_tests {
+    use super::*;
+
+    #[test]
+    fn logs_settings_default_and_keep_at_least_history() {
+        let none = |_: &str| None;
+        let c = load(Path::new("/nonexistent"), &none).unwrap();
+        assert_eq!((c.logs.history, c.logs.keep), (2000, 10_000));
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("c.toml");
+        std::fs::write(&p, "[logs]\nhistory = 5000\nkeep = 100\n").unwrap();
+        let c = load(&p, &none).unwrap();
+        assert_eq!((c.logs.history, c.logs.keep), (5000, 5000));
     }
 }

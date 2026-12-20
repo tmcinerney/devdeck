@@ -10,7 +10,7 @@ expression: "frame(&app, W, H)"
 │                                  ││ docs        ○ not_started    0         http :4000                                │
 │                                  ││ storybook   ○ stopped        0         http :6006                                │
 │                                  │└──────────────────────────────────────────────────────────────────────────────────┘
-│                                  │┌ Logs · api · stdout+stderr · errors · following ─────────────────────────────────┐
+│                                  │┌ Logs · api · stdout+stderr · errors · 2 of 6 lines · following ──────────────────┐
 │                                  ││ERROR payment failed  order=1042                                                  │
 │                                  ││ERROR could not reach the queue: connection refused                               │
 │                                  ││                                                                                  │

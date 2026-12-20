@@ -9,7 +9,7 @@ expression: "frame(&demo(), W, H)"
 │▸● shop                        3/3││ worker     ● ready          0         —                                          │
 │    api · main                    ││ web        ● ready          0         http :3000  200                            │
 │ ✕ shop-checkout               2/3│└──────────────────────────────────────────────────────────────────────────────────┘
-│    api · feat/one-page-checkout  │┌ Logs · api · stdout+stderr · following ──────────────────────────────────────────┐
+│    api · feat/one-page-checkout  │┌ Logs · api · stdout+stderr · 10 lines · following ───────────────────────────────┐
 │ ● shop-search                 3/3││INFO  starting server on 0.0.0.0:8000                                             │
 │    api · fix/search-ranking      ││INFO  migrations up to date (42 applied)                                          │
 │ ● billing                     2/2││INFO  GET /health 200 2ms                                                         │

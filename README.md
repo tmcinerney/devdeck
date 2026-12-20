@@ -248,6 +248,10 @@ enabled = true
 interval_secs = 10
 ports = ["http", "ui", "web"]               # port names that get a GET
 path = "/"                                  # e.g. "/health"
+
+[logs]
+history = 2000                              # lines per process loaded on open
+keep = 10000                                # lines per process kept in memory
 ```
 
 | Key | Variable | Default |
@@ -258,7 +262,7 @@ path = "/"                                  # e.g. "/health"
 | `notify` | `DEVDECK_NOTIFY` | `true` |
 | `worktrees` | `DEVDECK_WORKTREES` | `true` |
 | `http.enabled` | `DEVDECK_HTTP` | `true` |
-| `stuck_after_secs`, `open_ports`, `http.*` | | as above |
+| `stuck_after_secs`, `open_ports`, `http.*`, `logs.*` | | as above |
 
 ## Checks
 

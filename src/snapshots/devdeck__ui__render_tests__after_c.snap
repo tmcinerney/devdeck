@@ -10,7 +10,7 @@ expression: text
 │                                  ││ docs        ○ not_started    0         http :4000                                │
 │                                  ││ storybook   ○ stopped        0         http :6006                                │
 │                                  │└──────────────────────────────────────────────────────────────────────────────────┘
-│                                  │┌ Logs · api · stdout+stderr · following ──────────────────────────────────────────┐
+│                                  │┌ Logs · api · stdout+stderr · 0 lines · following ────────────────────────────────┐
 │                                  ││Cleared. New lines appear here as they arrive; devenv keeps the full log.         │
 │                                  ││                                                                                  │
 │                                  ││                                                                                  │
