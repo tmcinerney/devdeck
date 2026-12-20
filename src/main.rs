@@ -13,6 +13,7 @@ mod skill;
 mod theme;
 mod trust;
 mod ui;
+mod worktrees;
 
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -172,6 +173,13 @@ enum Cmd {
         /// Print the devenv command for each stack instead of running it.
         #[arg(long, conflicts_with = "wait")]
         dry_run: bool,
+    },
+    /// List every worktree of each repo that has a stack: its branch against the repo's
+    /// main branch, its last commit, flags (merged, idle, uncommitted changes) and stacks.
+    Worktrees {
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// List the tasks a stack's devenv.nix declares (`devenv tasks list`, cached until
     /// its devenv files change). Works on stopped stacks.
@@ -355,6 +363,7 @@ fn main() -> Result<()> {
             timeout,
             ..
         } => cli::lifecycle_many(stacks, stack.stack, Action::Up, wait.then_some(timeout)),
+        Cmd::Worktrees { json } => worktrees::list_cmd(json),
         Cmd::Tasks {
             stack,
             all,

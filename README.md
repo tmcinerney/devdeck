@@ -79,6 +79,7 @@ people. Every listing takes `--json`, and a failed action exits non-zero.
 |---|---|
 | `devdeck` / `devdeck ui` | The dashboard |
 | `devdeck ls [-a]` | Stacks and their state; `-a` (`--available`) adds every stopped stack that can be started |
+| `devdeck worktrees` | Every worktree of each repo with a stack: branch against main, last commit, merged/idle/changes flags, stacks |
 | `devdeck tasks [-a]` | Tasks a stack declares, running or not (cached until its devenv files change) |
 | `devdeck run TASK` | `devenv tasks run TASK` in the stack's folder; `--dry-run` prints the command (so do `up` and `down`) |
 | `devdeck ps [-s STACK]` | Processes with phase, restarts and ports |
@@ -183,6 +184,7 @@ Vim motions and arrow keys both work, and so does the mouse.
 | `W` | Wait until every process in the stack settles, then summarise (`3 ready, 1 gave_up`) |
 | `t` | Show or hide stopped stacks (folders devenv is allowed in, other worktrees of the same repos), so `S` can start one. With nothing running they are always shown |
 | `b` | The stack's tasks (`devenv tasks list`, cached until its devenv files change): `enter` runs one and shows its output, `r` re-reads, `a` adds devenv's own |
+| `B` | Every worktree of each repo with a stack, grouped by repo: branch against main (`+3 −12`), last commit, flags (`merged`, `idle 21d`, `changes`) and stacks. `enter` goes to its stack, `S` starts it |
 | `a` | Open `devenv processes attach` for that stack; Ctrl-C there detaches and returns to the dashboard, leaving the processes running |
 | `?`, `q` | Help, quit (stacks keep running). `Esc` only backs out (a search, full-screen logs, a selection) and never quits. Dialogs that ask first take `Enter` to confirm; any other key cancels |
 | Footer | Lists the keys for the focused pane that can act now, ending with `? help` and `q quit`. A key that can't act (`o` on a process with no port or that isn't running, `s` on a stopped one, `S` on a running one) is left out, and pressing it says why |

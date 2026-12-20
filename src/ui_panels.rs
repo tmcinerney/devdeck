@@ -1,14 +1,34 @@
-//! Overlays that sit over the dashboard: the task runner (`b`). Each keeps its own
+//! Overlays that sit over the dashboard: the task runner (`b`) and the worktrees (`B`). Each keeps its own
 //! state in `App::panel` and takes every key while open; Esc or q closes it and the
 //! dashboard is as it was.
 
 use super::*;
 use crate::launcher::{self, Task};
+use crate::worktrees::{self, Repo};
 use std::process::{Command, Stdio};
 
 /// The open overlay.
 pub(super) enum Panel {
-    Tasks(Tasks),
+    Tasks(Box<Tasks>),
+    Worktrees(Worktrees),
+}
+
+pub(super) struct Worktrees {
+    /// None while git is asked.
+    pub(super) repos: Option<Vec<Repo>>,
+    /// Index into every worktree row, across repos.
+    pub(super) sel: usize,
+    pub(super) request: u64,
+}
+
+impl Worktrees {
+    fn rows(&self) -> Vec<&worktrees::Worktree> {
+        self.repos
+            .iter()
+            .flatten()
+            .flat_map(|r| r.worktrees.iter())
+            .collect()
+    }
 }
 
 pub(super) enum PanelMsg {
@@ -18,6 +38,8 @@ pub(super) enum PanelMsg {
     Line(u64, String),
     /// A task finished: run generation, stack id, task, success, how it ended, duration.
     Done(u64, String, String, bool, String, Duration),
+    /// The worktree survey, by request generation.
+    Worktrees(u64, Vec<Repo>),
 }
 
 pub(super) struct Tasks {
@@ -67,6 +89,17 @@ impl Tasks {
 pub(super) fn hints(p: &Panel) -> Vec<(&'static str, String)> {
     let h = |k: &'static str, v: &str| (k, v.to_string());
     match p {
+        Panel::Worktrees(w) => {
+            let mut out = Vec::new();
+            if !w.rows().is_empty() {
+                out.push(h("enter", "go to its stack"));
+                out.push(h("S", "start it"));
+                out.push(h("j/k", "move"));
+            }
+            out.push(h("r", "re-read"));
+            out.push(h("esc", "close"));
+            out
+        }
         Panel::Tasks(t) => {
             let mut out = Vec::new();
             if !t.shown().is_empty() {
@@ -102,7 +135,7 @@ impl App {
             run: None,
         };
         self.request_tasks(&mut t, false);
-        self.panel = Some(Panel::Tasks(t));
+        self.panel = Some(Panel::Tasks(Box::new(t)));
     }
 
     fn request_tasks(&self, t: &mut Tasks, refresh: bool) {
@@ -125,12 +158,51 @@ impl App {
         });
     }
 
+    /// `B`: every worktree of each repo with a stack. git runs a few times per worktree,
+    /// so this is gathered on a thread when opened.
+    pub(super) fn open_worktrees(&mut self) {
+        let request = next_generation();
+        let (tx, stacks) = (self.tx.clone(), self.all_stacks.clone());
+        thread::spawn(move || {
+            let repos = if cfg!(test) {
+                Vec::new()
+            } else {
+                worktrees::survey(&stacks)
+            };
+            let _ = tx.send(Msg::Panel(PanelMsg::Worktrees(request, repos)));
+        });
+        // Start on the selected stack's worktree once it arrives.
+        self.panel = Some(Panel::Worktrees(Worktrees {
+            repos: None,
+            sel: 0,
+            request,
+        }));
+    }
+
+    fn worktrees_arrived(&mut self, request: u64, mut repos: Vec<Repo>) {
+        {
+            let sel_key = self.sel_key.clone();
+            if let Some(Panel::Worktrees(w)) = &mut self.panel
+                && w.request == request
+            {
+                worktrees::attach_stacks(&mut repos, &self.all_stacks);
+                w.repos = Some(repos);
+                w.sel = w
+                    .rows()
+                    .iter()
+                    .position(|r| r.stacks.iter().any(|s| Some(&s.key) == sel_key.as_ref()))
+                    .unwrap_or(0);
+            }
+        }
+    }
+
     pub(super) fn panel_msg(&mut self, msg: PanelMsg) {
         let tasks = match &mut self.panel {
             Some(Panel::Tasks(t)) => Some(t),
             _ => None,
         };
         match msg {
+            PanelMsg::Worktrees(request, repos) => self.worktrees_arrived(request, repos),
             PanelMsg::List(key, generation, result) => {
                 if let Some(t) = tasks.filter(|t| t.key == key && t.request == generation) {
                     t.list = Some(result);
@@ -170,8 +242,10 @@ impl App {
     }
 
     pub(super) fn panel_key(&mut self, key: KeyEvent) -> Option<Exit> {
-        let Some(Panel::Tasks(mut t)) = self.panel.take() else {
-            return None;
+        let mut t = match self.panel.take() {
+            Some(Panel::Tasks(t)) => t,
+            Some(Panel::Worktrees(w)) => return self.worktrees_key(w, key),
+            None => return None,
         };
         let n = t.shown().len();
         match key.code {
@@ -196,6 +270,56 @@ impl App {
         }
         self.panel = Some(Panel::Tasks(t));
         None
+    }
+
+    fn worktrees_key(&mut self, mut w: Worktrees, key: KeyEvent) -> Option<Exit> {
+        let n = w.rows().len();
+        let chosen = w
+            .rows()
+            .get(w.sel)
+            .and_then(|r| r.stacks.first())
+            .map(|s| s.key.clone());
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('B') => return None,
+            KeyCode::Down | KeyCode::Char('j') if n > 0 => w.sel = (w.sel + 1).min(n - 1),
+            KeyCode::Up | KeyCode::Char('k') => w.sel = w.sel.saturating_sub(1),
+            KeyCode::Char('r') if w.repos.is_some() => return self.open_worktrees_again(),
+            KeyCode::Enter | KeyCode::Char('S') => {
+                let Some(key_) = chosen else {
+                    self.panel = Some(Panel::Worktrees(w));
+                    self.set_status("no stack in this worktree", true);
+                    return None;
+                };
+                self.jump_to_stack(&key_);
+                if key.code == KeyCode::Char('S') {
+                    self.start();
+                }
+                return None;
+            }
+            _ => {}
+        }
+        self.panel = Some(Panel::Worktrees(w));
+        None
+    }
+
+    fn open_worktrees_again(&mut self) -> Option<Exit> {
+        self.open_worktrees();
+        None
+    }
+
+    /// Select a stack by key, showing stopped stacks if it is one of them.
+    pub(super) fn jump_to_stack(&mut self, key: &Path) {
+        if !self.stacks.iter().any(|s| s.key() == key)
+            && let Some(s) = self.all_stacks.iter().find(|s| s.key() == key)
+        {
+            self.show_dormant = true;
+            self.stacks.push(s.clone());
+            self.sort_now();
+        }
+        if let Some(i) = self.stacks.iter().position(|s| s.key() == key) {
+            self.select_stack(i);
+            self.focus = Focus::Stacks;
+        }
     }
 
     /// Run `devenv tasks run TASK` in the stack's folder on threads, streaming its
@@ -288,6 +412,7 @@ impl App {
     pub(super) fn draw_panel(&self, f: &mut Frame, area: Rect) {
         match &self.panel {
             Some(Panel::Tasks(t)) => self.draw_tasks(f, area, t),
+            Some(Panel::Worktrees(w)) => self.draw_worktrees(f, area, w),
             None => {}
         }
     }
@@ -400,5 +525,134 @@ impl App {
             .map(|l| Line::raw(truncate(l, width)))
             .collect();
         f.render_widget(Paragraph::new(lines), out);
+    }
+
+    fn draw_worktrees(&self, f: &mut Frame, area: Rect, w: &Worktrees) {
+        let th = &self.theme;
+        let width = area.width.saturating_sub(4).min(130);
+        let rect = centered(area, width, area.height.saturating_sub(2));
+        f.render_widget(Clear, rect);
+        let block = Block::bordered()
+            .title(Span::styled(" Worktrees ", th.bold(th.focus)))
+            .border_style(th.fg(th.focus));
+        let inner = block.inner(rect);
+        f.render_widget(block, rect);
+        let width = inner.width as usize;
+        let Some(repos) = &w.repos else {
+            f.render_widget(
+                Paragraph::new("Asking git about each worktree ...").style(th.muted()),
+                inner,
+            );
+            return;
+        };
+        if repos.is_empty() {
+            f.render_widget(
+                Paragraph::new("No stack is in a git checkout.").style(th.muted()),
+                inner,
+            );
+            return;
+        }
+        let now = worktrees::now();
+        let all: Vec<&worktrees::Worktree> = repos.iter().flat_map(|r| &r.worktrees).collect();
+        let name = |p: &Path| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let nw = all
+            .iter()
+            .map(|w| name(&w.path).len())
+            .max()
+            .unwrap_or(0)
+            .clamp(8, 28);
+        let bw = all
+            .iter()
+            .map(|w| w.branch.as_deref().unwrap_or("-").len())
+            .max()
+            .unwrap_or(0)
+            .clamp(6, 28);
+        let mut lines: Vec<Line> = vec![Line::styled(
+            format!(
+                "   {:<nw$}  {:<bw$}  {:>8}  {:>4}  flags · stacks",
+                "worktree", "branch", "vs base", "last commit"
+            ),
+            th.muted(),
+        )];
+        let mut sel_line = 0;
+        let mut row = 0;
+        for r in repos {
+            lines.push(Line::raw(""));
+            lines.push(Line::from(vec![
+                Span::styled(r.name.clone(), th.bold(th.text)),
+                Span::styled(
+                    format!(
+                        "  {}  · compared with {}",
+                        tilde(&r.main),
+                        r.base.as_deref().unwrap_or("(no main branch found)")
+                    ),
+                    th.muted(),
+                ),
+            ]));
+            for wt in &r.worktrees {
+                let sel = row == w.sel;
+                if sel {
+                    sel_line = lines.len();
+                }
+                row += 1;
+                let (glyph, colour) = if wt.stacks.iter().any(|s| s.live) {
+                    ("●", th.success)
+                } else if wt.stacks.is_empty() {
+                    (" ", th.muted)
+                } else {
+                    ("○", th.muted)
+                };
+                let head = format!(
+                    " {:<nw$}  {:<bw$}  {:>8}  {:>11}  ",
+                    truncate(&name(&wt.path), nw),
+                    truncate(wt.branch.as_deref().unwrap_or("-"), bw),
+                    wt.vs_base(),
+                    wt.last_commit
+                        .map(|t| format!("{} ago", worktrees::age(now - t)))
+                        .unwrap_or("-".into()),
+                );
+                let flags = wt.flags(now).join(" ");
+                let stacks: Vec<String> = wt
+                    .stacks
+                    .iter()
+                    .map(|s| format!("{} {}", s.id, s.state))
+                    .collect();
+                let rest = width.saturating_sub(head.chars().count() + 2);
+                let mut spans = vec![
+                    Span::styled(if sel { "▸" } else { " " }, th.bold(th.focus)),
+                    Span::styled(glyph, th.fg(colour)),
+                    Span::styled(
+                        head,
+                        if sel {
+                            th.bold(th.focus)
+                        } else {
+                            Style::new().fg(th.text)
+                        },
+                    ),
+                ];
+                if !flags.is_empty() {
+                    spans.push(Span::styled(
+                        truncate(&format!("{flags}  "), rest),
+                        th.fg(th.attention),
+                    ));
+                }
+                let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+                spans.push(Span::styled(
+                    truncate(&stacks.join(", "), width.saturating_sub(used)),
+                    th.muted(),
+                ));
+                lines.push(Line::from(spans));
+            }
+        }
+        let h = inner.height as usize;
+        let skip = (sel_line + 1).saturating_sub(h);
+        f.render_widget(
+            Paragraph::new(lines.into_iter().skip(skip).collect::<Vec<_>>()),
+            inner,
+        );
     }
 }

@@ -1,0 +1,36 @@
+---
+source: src/ui_feature_tests.rs
+expression: text
+---
+ devdeck   1 stacks · 1 ready                                                                        dev@laptop  ? help
+┌ Stacks ──────────────────────────┐┌ shop-login · login-fix · /home/dev/src/shop-login ───────────────────────────────┐
+│▸┌ Worktrees ───────────────────────────────────────────────────────────────────────────────────────────────────────┐ │
+│ │   worktree    branch      vs base  last commit  flags · stacks                                                   │ │
+│ │                                                                                                                  │─┘
+│ │shop  /home/dev/src/shop  · compared with origin/main                                                             │─┐
+│ │▸● shop-login  login-fix    +3 −12       1m ago  changes  shop-login 1/1                                          │ │
+│ │   shop        main              =       1d ago                                                                   │ │
+│ │   shop-old    old-spike       −40      30d ago  merged idle 30d                                                  │ │
+│ │   shop-wip    wip           +2 −5      21d ago  idle 21d                                                         │ │
+│ │                                                                                                                  │ │
+│ │blog  /home/dev/src/blog  · compared with origin/main                                                             │ │
+│ │ ○ blog        main              =       2d ago  blog stopped                                                     │ │
+│ │                                                                                                                  │ │
+│ │                                                                                                                  │ │
+│ │                                                                                                                  │ │
+│ │                                                                                                                  │ │
+│ │                                                                                                                  │ │
+│ │                                                                                                                  │ │
+│ │                                                                                                                  │ │
+│ │                                                                                                                  │ │
+│ │                                                                                                                  │ │
+│ │                                                                                                                  │ │
+│ │                                                                                                                  │ │
+│ │                                                                                                                  │ │
+│ │                                                                                                                  │ │
+│ │                                                                                                                  │ │
+│ │                                                                                                                  │ │
+│ │                                                                                                                  │ │
+│ └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
+└──────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────────┘
+ enter go to its stack  S start it  j/k move  r re-read  esc close

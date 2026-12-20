@@ -256,3 +256,77 @@ fn task_finishing_after_the_overlay_closed_says_so() {
     let status = app.status.as_ref().map(|(_, t, _)| t.clone());
     assert_eq!(status.as_deref(), Some("api: shop:seed done in 3.0s"));
 }
+
+fn worktree(
+    path: &str,
+    branch: &str,
+    ahead: usize,
+    behind: usize,
+    days: i64,
+) -> crate::worktrees::Worktree {
+    crate::worktrees::Worktree {
+        path: path.into(),
+        branch: Some(branch.into()),
+        ahead: Some(ahead),
+        behind: Some(behind),
+        merged: ahead == 0 && branch != "main",
+        dirty: false,
+        last_commit: Some(crate::worktrees::now() - days * 86_400 - 60),
+        stacks: Vec::new(),
+    }
+}
+
+#[test]
+fn worktrees_group_under_their_repo_with_flags() {
+    let mut app = app();
+    let shop = running(
+        "/home/dev/src/shop-login",
+        "login-fix",
+        vec![proc_("api", Phase::Ready, &[("http", 8000)])],
+    );
+    let blog = stopped(
+        "/home/dev/src/blog",
+        "main",
+        bound("/home/dev/src/blog", None, &[]),
+    );
+    app.handle_msg(Msg::Stacks(vec![shop.clone(), blog.clone()]));
+    keys(&mut app, "B");
+    assert!(frame(&app, W, H).contains("Asking git about each worktree"));
+    let request = match &app.panel {
+        Some(panels::Panel::Worktrees(w)) => w.request,
+        _ => panic!("B opens the worktrees"),
+    };
+    let mut fix = worktree("/home/dev/src/shop-login", "login-fix", 3, 12, 0);
+    fix.dirty = true;
+    let repos = vec![
+        crate::worktrees::Repo {
+            name: "shop".into(),
+            main: "/home/dev/src/shop".into(),
+            base: Some("origin/main".into()),
+            worktrees: vec![
+                fix,
+                worktree("/home/dev/src/shop", "main", 0, 0, 1),
+                worktree("/home/dev/src/shop-old", "old-spike", 0, 40, 30),
+                worktree("/home/dev/src/shop-wip", "wip", 2, 5, 21),
+            ],
+        },
+        crate::worktrees::Repo {
+            name: "blog".into(),
+            main: "/home/dev/src/blog".into(),
+            base: Some("origin/main".into()),
+            worktrees: vec![worktree("/home/dev/src/blog", "main", 0, 0, 2)],
+        },
+    ];
+    app.handle_msg(Msg::Panel(panels::PanelMsg::Worktrees(request, repos)));
+    let text = frame(&app, W, H);
+    insta::assert_snapshot!(text);
+    let small = frame(&app, 80, 24);
+    assert!(
+        small.contains("shop-login  login-fix") && small.contains("idle 30d"),
+        "{small}"
+    );
+    // Enter on blog's worktree selects its stopped stack and closes the overlay.
+    keys(&mut app, "jjjj\n");
+    assert!(app.panel.is_none());
+    assert_eq!(app.stack().map(|s| s.name()), Some("blog".into()));
+}

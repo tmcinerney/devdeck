@@ -71,6 +71,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("W", "wait until every process settles"),
             ("a", "devenv processes attach (Ctrl-C returns)"),
             ("b", "the stack's tasks: list and run them"),
+            ("B", "every worktree: branch vs main, idle, merged"),
         ],
     ),
     (
@@ -357,6 +358,8 @@ struct App {
     tx: SyncSender<Msg>,
     /// An overlay such as the task runner, which takes every key while open.
     panel: Option<panels::Panel>,
+    /// The last discovery pass, stopped stacks included even when hidden.
+    all_stacks: Vec<Stack>,
 }
 
 pub fn run(mode: Mode) -> Result<Exit> {
@@ -909,6 +912,7 @@ impl App {
             hits: RefCell::new(Hits::default()),
             tx,
             panel: None,
+            all_stacks: Vec::new(),
         }
     }
 
@@ -1028,6 +1032,7 @@ impl App {
     fn handle_msg(&mut self, msg: Msg) {
         match msg {
             Msg::Stacks(mut stacks) => {
+                self.all_stacks = stacks.clone();
                 let dormant = stacks.iter().filter(|s| s.dormant).count();
                 self.dormant_count = dormant;
                 // With nothing running, every startable stack is listed, so the
@@ -1420,6 +1425,7 @@ impl App {
             }
             KeyCode::Char('t') => self.toggle_dormant(),
             KeyCode::Char('b') => self.open_tasks(),
+            KeyCode::Char('B') => self.open_worktrees(),
             KeyCode::Char('O') => self.open_next_port(),
             KeyCode::Char('?') => self.help = true,
             // Panes sit left to right (stacks, processes, logs): h/l and the arrows
@@ -2245,6 +2251,7 @@ impl App {
             add("x", "stop others");
             add("D", "down");
             add("b", "tasks");
+            add("B", "worktrees");
         }
         h.retain(|(k, _)| {
             let c = k.chars().next().unwrap_or(' ');

@@ -24,6 +24,7 @@ expression: "frame(&app, W, 50)"
 │                         │   W              wait until every process settles                │                         │
 │                         │   a              devenv processes attach (Ctrl-C returns)        │                         │
 │                         │   b              the stack's tasks: list and run them            │                         │
+│                         │   B              every worktree: branch vs main, idle, merged    │                         │
 │                         │                                                                  │                         │
 │                         │ Logs                                                             │                         │
 │                         │   j k            highlight a line; stops following until G       │                         │
@@ -49,6 +50,5 @@ expression: "frame(&app, W, 50)"
 │                         │ devdeck                                                          │                         │
 │                         │   m              mouse on or off (off: drag selects text)        │                         │
 │                         │   e              edit settings (config.toml) in $EDITOR          │                         │
-│                         │   ?              this help                                       │                         │
 └─────────────────────────└────────────────────────────────────────── j/k scroll · esc close ┘─────────────────────────┘
  j/k scroll  any other key close
