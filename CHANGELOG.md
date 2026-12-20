@@ -1,5 +1,49 @@
 # Changelog
 
+## [0.4.0](https://github.com/tmcinerney/devdeck/compare/v0.3.0...v0.4.0) (2026-12-20)
+
+
+### Features
+
+* `devdeck mcp`, a Model Context Protocol server across every stack ([1e0ad27](https://github.com/tmcinerney/devdeck/commit/1e0ad27caee6c32f0a27510c24cd7b607e113920))
+* a port map across every stack, with clashes (`P`, `devdeck ports`) ([79e7a5e](https://github.com/tmcinerney/devdeck/commit/79e7a5e366edbf37a0f0b3d2ab9d6a606145c3cd))
+* a worktree view: every checkout of each repo, against main, with idle and merged flags ([bc900e8](https://github.com/tmcinerney/devdeck/commit/bc900e863c57b2f79b7c22ab509a4eedb99cb390))
+* CPU and memory per process and per stack (`U`, `ps --usage`) ([eca571b](https://github.com/tmcinerney/devdeck/commit/eca571b6c5cdd1f2471e1a672a35b6f36210169c))
+* groups of stacks by git remote owner, each with a launch prefix ([88bf962](https://github.com/tmcinerney/devdeck/commit/88bf962b25f1af45a6e8f14fb49155c5c0e6c88e))
+* jump to a shell in the stack's env (`!`, `devdeck shell`) or its editor (`i`, `devdeck edit`) ([8929f34](https://github.com/tmcinerney/devdeck/commit/8929f34f9c6ff42df6a588aea16ae198a427b3e5))
+* list and run a stack's devenv tasks (`devdeck tasks`, `devdeck run`, `b`) ([8321c42](https://github.com/tmcinerney/devdeck/commit/8321c4229ea268d717f0a898559814946b5f760c))
+* list every folder devenv is allowed in, so stopped stacks can be started ([23ae08e](https://github.com/tmcinerney/devdeck/commit/23ae08ea64c3b530e2d1b8ca21efbfc3e66aa7b0))
+* notify when a process crash-loops, through the terminal's own notifications ([5b58a18](https://github.com/tmcinerney/devdeck/commit/5b58a185184b88e22aed7f61474d232a34887109))
+* open each stack with its log history, not just devenv's last 50 lines ([70bd28e](https://github.com/tmcinerney/devdeck/commit/70bd28ee82915ae2969a6ed6fd8b7d1f7fa9963e))
+* the footer lists the keys that can act now, and y copies what it says ([6f18a0d](https://github.com/tmcinerney/devdeck/commit/6f18a0da79a9e0d36f051aa51f333a3df24db53d))
+* the process table shows how long every phase has lasted ([d19a5f1](https://github.com/tmcinerney/devdeck/commit/d19a5f16958044489100cc030ee93ca91934d262))
+
+
+### Bug fixes
+
+* come back from attach to the dashboard as it was ([e244e79](https://github.com/tmcinerney/devdeck/commit/e244e79b58d510796093f053dfb3d059f014f76b))
+* dashboard errors keep their cause ([0c052eb](https://github.com/tmcinerney/devdeck/commit/0c052eb2259a9191eba5a3f29353fbc3b30c6add))
+* Esc never quits, and only Enter confirms a dialog ([013bbd0](https://github.com/tmcinerney/devdeck/commit/013bbd058e6d3128725f716dc072709336e84a4a))
+* help fits any terminal: grouped by section, two columns when wide, scrolls ([08a856d](https://github.com/tmcinerney/devdeck/commit/08a856dc0d409f140765fa56bf630469beae17f8))
+* mark processes that are off instead of leaving the count unexplained ([1c59e5e](https://github.com/tmcinerney/devdeck/commit/1c59e5e9dca1e90acb45f3975be0908d5e760f16))
+* one odd attach event no longer stops live logs, and a failed attach says why ([273458f](https://github.com/tmcinerney/devdeck/commit/273458f42920b217a765251d436b0884595afd09))
+* read up and down output while they run, so more than 64 KB no longer stalls them ([fc80c7c](https://github.com/tmcinerney/devdeck/commit/fc80c7c92fc7b2a02086ab94003eb6e7d1f86725))
+* readable on light terminals, a clear focused selection, and NO_COLOR ([aea4400](https://github.com/tmcinerney/devdeck/commit/aea44005b2dfcd05dfe52fde616448f4b62738f0))
+* say why the logs pane is empty and what to press ([111b672](https://github.com/tmcinerney/devdeck/commit/111b67285467e411c8408e5d61bea44082e810aa))
+* strip hyperlinks and titles from log lines, and list worktrees once per repo ([01f7e55](https://github.com/tmcinerney/devdeck/commit/01f7e551493b0e85b638341e9c2d61e4fc9d26bf))
+* T leaves every replayed line blank, including after a reconnect ([593b50e](https://github.com/tmcinerney/devdeck/commit/593b50ea55cc7ab03b2b828043ba151cf330a7f6))
+* the header names the filters that hide log lines ([7caa573](https://github.com/tmcinerney/devdeck/commit/7caa57338f11b5be99084242c24d637fd73b413f))
+* the narrow stack strip keeps the selected stack's health and count ([8a81096](https://github.com/tmcinerney/devdeck/commit/8a81096e527691804e265d86cb2b6bc977f85478))
+* wrap log lines between words, and scroll cut lines sideways ([0301c85](https://github.com/tmcinerney/devdeck/commit/0301c85b123bb7183f9695cca6d916d3e4c843e2))
+
+
+### Documentation
+
+* a definition of done for UI changes ([50203b9](https://github.com/tmcinerney/devdeck/commit/50203b92eb85a8b93fb765c8e9c491e0e8d94fa1))
+* add a product site built from devdeck's own demo frames ([5fb5a23](https://github.com/tmcinerney/devdeck/commit/5fb5a23cef0a9aa55089c8da1972e6f2a253ea29))
+* **site:** plainer copy, phone-sized frames, recent changes from CHANGELOG.md ([282128e](https://github.com/tmcinerney/devdeck/commit/282128e9d4e21765fd3fd24c41f3a5c0ec64ecbf))
+* **site:** self-host the full JetBrains Mono so terminal frames line up ([5d32747](https://github.com/tmcinerney/devdeck/commit/5d327476ea05631431e416ba61d22f65fd9d8947))
+
 ## [0.3.0](https://github.com/tmcinerney/devdeck/compare/v0.2.0...v0.3.0) (2026-12-20)
 
 
