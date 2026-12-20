@@ -710,3 +710,11 @@ fn every_phase_shows_how_long_it_has_lasted_when_wide() {
         "never started has no age:\n{text}"
     );
 }
+
+#[test]
+fn narrow_strip_keeps_the_selected_stacks_glyph_and_count() {
+    let app = demo();
+    let text = frame(&app, 80, 24);
+    let strip = text.lines().nth(1).unwrap();
+    assert!(strip.contains("● shop 3/3"), "{strip}");
+}

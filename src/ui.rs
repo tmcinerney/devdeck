@@ -2509,7 +2509,21 @@ impl App {
             let start = area.x + spans.iter().map(|s| s.width() as u16).sum::<u16>();
             let name = s.name().trim_start_matches("_stack-").to_string();
             if Some(i) == sel {
-                spans.push(Span::styled(format!(" {name} "), t.badge(t.focus)));
+                // The selected tab keeps its health glyph and count: the stack list is
+                // hidden at this width, so this is the only place they show.
+                let (dot, _) = t.health(s.health());
+                let count = if s.unresponsive {
+                    "hung".to_string()
+                } else if s.live {
+                    let (ready, total) = s.ready_count();
+                    format!("{ready}/{total}")
+                } else {
+                    "stopped".to_string()
+                };
+                spans.push(Span::styled(
+                    format!(" {dot} {name} {count} "),
+                    t.badge(t.focus),
+                ));
             } else {
                 let (dot, c) = t.health(s.health());
                 spans.push(Span::styled(dot, t.fg(c)));

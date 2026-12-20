@@ -3,7 +3,7 @@ source: src/ui_feature_tests.rs
 expression: "frame(&app, 80, 24)"
 ---
  devdeck   0 stacks · 0 ready                                dev@laptop  ? help
-  api  ○blog
+  ○ api stopped  ○blog
 ┌ ┌ Tasks · api ─────────────────────────────────────────────────────────────┐─┐
 │S│▸ shop:seed  Load sample data                                             │ │
 │p│✕ shop:seed failed (exit status: 2) after 1.5s                            │ │
