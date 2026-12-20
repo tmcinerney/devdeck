@@ -734,23 +734,56 @@ mod tests {
         let rt = dir.path().join("devenv-0a1b2c");
         fs::create_dir_all(&rt).unwrap();
         let bin = rt.join("devenv");
-        fs::copy(
-            ["/bin/sleep", "/usr/bin/sleep"]
-                .into_iter()
-                .find(|p| Path::new(p).exists())
-                .unwrap(),
-            &bin,
-        )
-        .unwrap();
-        let mut manager = std::process::Command::new(&bin).arg("30").spawn().unwrap();
+        let mut manager = stand_in_manager(&bin);
         let runtime = runtime_for(&rt, &manager);
         let pid = manager.id() as i32;
         assert!(is_manager(pid, &runtime));
         // Another pid than the file names is not.
         assert!(!is_manager(std::process::id() as i32, &runtime));
-        manager.kill().unwrap();
+        // Kill the whole group, so a shell's sleep child doesn't outlive the test.
+        // SAFETY: kill with a negative pid signals the group the child leads.
+        unsafe { libc::kill(-pid, libc::SIGKILL) };
         manager.wait().unwrap();
         assert!(!is_manager(pid, &runtime), "a dead pid is not the manager");
+    }
+
+    /// A long-running process that looks like devenv's manager at `bin`, a path inside
+    /// the runtime folder, and leads its own process group.
+    ///
+    /// macOS checks the executable's path, so a copy of `sleep` runs from there. Linux
+    /// checks the command line, so a shell carries the path as its `$0`. That avoids
+    /// copying `sleep`, which in Nix builds is a multi-call coreutils binary that won't
+    /// run under another name, and which isn't at /bin or /usr/bin in the build sandbox.
+    fn stand_in_manager(bin: &Path) -> std::process::Child {
+        use std::os::unix::process::CommandExt;
+        #[cfg(target_os = "macos")]
+        let mut cmd = {
+            let sleep = ["/bin/sleep", "/usr/bin/sleep"]
+                .into_iter()
+                .map(PathBuf::from)
+                .find(|p| p.exists())
+                .or_else(|| which_on_path("sleep"))
+                .expect("sleep on PATH");
+            fs::copy(sleep, bin).unwrap();
+            let mut cmd = std::process::Command::new(bin);
+            cmd.arg("30");
+            cmd
+        };
+        #[cfg(not(target_os = "macos"))]
+        let mut cmd = {
+            // `; :` stops the shell from exec-ing sleep in its place.
+            let mut cmd = std::process::Command::new("sh");
+            cmd.arg("-c").arg("sleep 30; :").arg(bin);
+            cmd
+        };
+        cmd.process_group(0).spawn().unwrap()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn which_on_path(name: &str) -> Option<PathBuf> {
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .map(|d| d.join(name))
+            .find(|p| p.is_file())
     }
 
     fn proc(name: &str, phase: Phase, port: Option<u16>) -> ProcessInfo {
