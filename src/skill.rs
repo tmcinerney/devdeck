@@ -33,7 +33,8 @@ long flag names shown below in commands you write.
 2. **Look before acting.** `devdeck ps --json` shows every process with its phase,
    restarts and ports. Phases: `ready` (running), `starting`, `waiting` (on a
    dependency), `stopping`, `stopped`, `exited` (finished), `gave_up` (crashed and
-   stopped retrying).
+   stopped retrying). `--usage` adds CPU and memory (`cpu_percent`, `memory_bytes`)
+   per process and per stack, for "why is the laptop slow".
    The phase is the health signal. Old error lines in a log (Postgres logs everything,
    including past `FATAL` lines, to stderr) do not mean a `ready` process is broken.
 3. **Read logs.** `devdeck logs PROCESS --tail 200`; `--grep REGEX --ignore-case

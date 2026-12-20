@@ -26,6 +26,7 @@ expression: "frame(&app, W, 50)"
 │                         │   b              the stack's tasks: list and run them            │                         │
 │                         │   B              every worktree: branch vs main, idle, merged    │                         │
 │                         │   P              every port of every stack, with clashes         │                         │
+│                         │   U              CPU and memory per process and stack, live      │                         │
 │                         │                                                                  │                         │
 │                         │ Logs                                                             │                         │
 │                         │   j k            highlight a line; stops following until G       │                         │
@@ -49,6 +50,5 @@ expression: "frame(&app, W, 50)"
 │                         │   Esc            drop the selection, then the highlight          │                         │
 │                         │                                                                  │                         │
 │                         │ devdeck                                                          │                         │
-│                         │   m              mouse on or off (off: drag selects text)        │                         │
 └─────────────────────────└────────────────────────────────────────── j/k scroll · esc close ┘─────────────────────────┘
  j/k scroll  any other key close

@@ -191,24 +191,45 @@ pub fn ls(all: bool, group: Option<&str>, json: bool) -> Result<()> {
 }
 
 /// `devdeck ps`: one line per process, across stacks or for one.
-pub fn ps(stack: Option<&str>, json: bool) -> Result<()> {
+pub fn ps(stack: Option<&str>, json: bool, usage: bool) -> Result<()> {
     let stacks = live_stacks(false);
     let chosen: Vec<&Stack> = match stack {
         Some(q) => vec![find_stack(&stacks, q)?],
         None => stacks.iter().filter(|s| s.live).collect(),
+    };
+    // CPU is a rate: two readings half a second apart.
+    let used: Vec<crate::resources::StackUsage> = if usage {
+        let owned: Vec<Stack> = chosen.iter().map(|s| (*s).clone()).collect();
+        let mut sampler = crate::resources::Sampler::default();
+        sampler.sample(&owned);
+        std::thread::sleep(Duration::from_millis(500));
+        sampler.sample(&owned)
+    } else {
+        Vec::new()
+    };
+    let usage_of = |s: &Stack, p: &str| {
+        used.iter()
+            .find(|u| u.stack == s.id())
+            .and_then(|u| u.processes.iter().find(|x| x.process == p))
     };
     if json {
         let out: Vec<_> = chosen
             .iter()
             .flat_map(|s| {
                 s.processes.iter().map(move |p| {
-                    serde_json::json!({
+                    let mut v = serde_json::json!({
                         "stack": s.id(),
                         "name": p.name,
                         "phase": p.phase,
                         "restart_count": p.restart_count,
                         "ports": p.ports,
-                    })
+                    });
+                    if usage {
+                        let u = usage_of(s, &p.name);
+                        v["cpu_percent"] = serde_json::json!(u.and_then(|u| u.cpu));
+                        v["memory_bytes"] = serde_json::json!(u.map(|u| u.memory));
+                    }
+                    v
                 })
             })
             .collect();
@@ -221,9 +242,30 @@ pub fn ps(stack: Option<&str>, json: bool) -> Result<()> {
         .max()
         .unwrap_or(5)
         .max(5);
+    let usage_col = |s: &Stack, p: &str| -> String {
+        if !usage {
+            return String::new();
+        }
+        match usage_of(s, p) {
+            Some(u) => format!(
+                "{:>6}  {:>6}  ",
+                crate::resources::percent(u.cpu),
+                crate::resources::bytes(u.memory)
+            ),
+            None => format!("{:>6}  {:>6}  ", "-", "-"),
+        }
+    };
     println!(
-        "{:<w$}  {:<20}  {:<12}  {:>8}  PORTS",
-        "STACK", "PROCESS", "PHASE", "RESTARTS"
+        "{:<w$}  {:<20}  {:<12}  {:>8}  {}PORTS",
+        "STACK",
+        "PROCESS",
+        "PHASE",
+        "RESTARTS",
+        if usage {
+            format!("{:>6}  {:>6}  ", "CPU", "MEM")
+        } else {
+            String::new()
+        }
     );
     for s in chosen {
         if s.unresponsive {
@@ -240,12 +282,27 @@ pub fn ps(stack: Option<&str>, json: bool) -> Result<()> {
                 .map(|b| format!("{}:{}", b.name, b.port))
                 .collect();
             println!(
-                "{:<w$}  {:<20}  {:<12}  {:>8}  {}",
+                "{:<w$}  {:<20}  {:<12}  {:>8}  {}{}",
                 s.id(),
                 p.name,
                 p.phase.label(),
                 p.restart_count,
+                usage_col(s, &p.name),
                 ports.join(" ")
+            );
+        }
+        if let Some(u) = used
+            .iter()
+            .find(|u| u.stack == s.id() && !u.processes.is_empty())
+        {
+            println!(
+                "{:<w$}  {:<20}  {:<12}  {:>8}  {:>6}  {:>6}",
+                s.id(),
+                "(stack total)",
+                "",
+                "",
+                crate::resources::percent(u.cpu),
+                crate::resources::bytes(u.memory)
             );
         }
     }

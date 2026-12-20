@@ -400,3 +400,49 @@ fn port_map_lists_every_stack_and_flags_clashes() {
     assert_eq!(app.stack().map(|s| s.name()), Some("shop".into()));
     assert_eq!(app.sel_proc.as_deref(), Some("api"));
 }
+
+#[test]
+fn usage_shows_each_process_and_stack_total() {
+    use crate::resources::{StackUsage, Usage};
+    let mut app = app();
+    app.handle_msg(Msg::Stacks(vec![running(
+        "/home/dev/src/shop",
+        "main",
+        vec![
+            proc_("api", Phase::Ready, &[("http", 5000)]),
+            proc_("db", Phase::Ready, &[("postgres", 5432)]),
+        ],
+    )]));
+    keys(&mut app, "U");
+    let request = match &app.panel {
+        Some(panels::Panel::Usage(u)) => u.request,
+        _ => panic!("U opens the usage overlay"),
+    };
+    assert!(frame(&app, W, H).contains("Measuring"));
+    let proc_usage = |name: &str, cpu: f64, mb: u64, pids: usize| Usage {
+        process: name.into(),
+        cpu: Some(cpu),
+        memory: mb << 20,
+        pids: (0..pids as i32).collect(),
+    };
+    let id = app.all_stacks[0].id();
+    app.handle_msg(Msg::Panel(panels::PanelMsg::Usage(
+        request,
+        vec![StackUsage {
+            stack: id,
+            cpu: Some(14.5),
+            memory: 412 << 20,
+            processes: vec![
+                proc_usage("api", 12.0, 380, 3),
+                proc_usage("db", 2.5, 32, 1),
+            ],
+        }],
+    )));
+    insta::assert_snapshot!(frame(&app, W, H));
+    let small = frame(&app, 80, 24);
+    assert!(small.contains("380M") && small.contains("14%"), "{small}");
+    // Enter goes to that process; the dashboard is as it was otherwise.
+    keys(&mut app, "j\n");
+    assert!(app.panel.is_none());
+    assert_eq!(app.sel_proc.as_deref(), Some("db"));
+}

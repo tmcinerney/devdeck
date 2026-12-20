@@ -33,4 +33,4 @@ expression: "frame(&launcher(), W, H)"
 │                                  ││                                                                                  │
 │                                  ││                                                                                  │
 └──────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────────┘
- S start stack  enter logs  x stop others  b tasks  B worktrees  P ports  ? help  q quit
+ S start stack  enter logs  x stop others  b tasks  B worktrees  P ports  U cpu/mem  ? help  q quit

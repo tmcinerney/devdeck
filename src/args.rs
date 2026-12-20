@@ -46,6 +46,10 @@ pub enum Cmd {
     Ps {
         #[command(flatten)]
         stack: StackArg,
+        /// Add CPU (percent of one core, over half a second) and memory for each process,
+        /// counting everything it started, and a total per stack.
+        #[arg(long, short = 'u')]
+        usage: bool,
         /// Print JSON.
         #[arg(long)]
         json: bool,

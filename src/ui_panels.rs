@@ -1,19 +1,56 @@
 //! Overlays that sit over the dashboard: the task runner (`b`), the worktrees (`B`) and
-//! the port map (`P`). Each keeps its own
+//! the port map (`P`) and resource use (`U`). Each keeps its own
 //! state in `App::panel` and takes every key while open; Esc or q closes it and the
 //! dashboard is as it was.
 
 use super::*;
 use crate::launcher::{self, Task};
 use crate::ports::{self, PortRow};
+use crate::resources::{self, StackUsage};
 use crate::worktrees::{self, Repo};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The open overlay.
 pub(super) enum Panel {
     Tasks(Box<Tasks>),
     Worktrees(Worktrees),
     Ports(Ports),
+    Usage(Usage),
+}
+
+/// How often the usage overlay samples while open.
+const USAGE_EVERY: Duration = Duration::from_secs(2);
+
+pub(super) struct Usage {
+    /// None until the first sample; CPU shows once there are two.
+    pub(super) stacks: Option<Vec<StackUsage>>,
+    pub(super) sel: usize,
+    pub(super) request: u64,
+    /// Cleared when the overlay closes, which stops its sampling thread.
+    alive: Arc<AtomicBool>,
+}
+
+impl Drop for Usage {
+    fn drop(&mut self) {
+        self.alive.store(false, Ordering::Relaxed);
+    }
+}
+
+impl Usage {
+    /// Selectable rows: (stack id, process name).
+    fn rows(&self) -> Vec<(&str, &str)> {
+        self.stacks
+            .iter()
+            .flatten()
+            .flat_map(|s| {
+                s.processes
+                    .iter()
+                    .map(move |p| (s.stack.as_str(), p.process.as_str()))
+            })
+            .collect()
+    }
 }
 
 pub(super) struct Ports {
@@ -52,6 +89,8 @@ pub(super) enum PanelMsg {
     Worktrees(u64, Vec<Repo>),
     /// The port map, by request generation.
     Ports(u64, Vec<PortRow>),
+    /// A resource sample, by request generation.
+    Usage(u64, Vec<StackUsage>),
 }
 
 pub(super) struct Tasks {
@@ -101,6 +140,15 @@ impl Tasks {
 pub(super) fn hints(p: &Panel) -> Vec<(&'static str, String)> {
     let h = |k: &'static str, v: &str| (k, v.to_string());
     match p {
+        Panel::Usage(u) => {
+            let mut out = Vec::new();
+            if !u.rows().is_empty() {
+                out.push(h("enter", "go to the process"));
+                out.push(h("j/k", "move"));
+            }
+            out.push(h("esc", "close"));
+            out
+        }
         Panel::Ports(p) => {
             let mut out = Vec::new();
             if p.rows.as_ref().is_some_and(|r| !r.is_empty()) {
@@ -226,6 +274,13 @@ impl App {
         };
         match msg {
             PanelMsg::Worktrees(request, repos) => self.worktrees_arrived(request, repos),
+            PanelMsg::Usage(request, stacks) => {
+                if let Some(Panel::Usage(u)) = &mut self.panel
+                    && u.request == request
+                {
+                    u.stacks = Some(stacks);
+                }
+            }
             PanelMsg::Ports(request, rows) => {
                 if let Some(Panel::Ports(p)) = &mut self.panel
                     && p.request == request
@@ -276,6 +331,7 @@ impl App {
             Some(Panel::Tasks(t)) => t,
             Some(Panel::Worktrees(w)) => return self.worktrees_key(w, key),
             Some(Panel::Ports(p)) => return self.ports_key(p, key),
+            Some(Panel::Usage(u)) => return self.usage_key(u, key),
             None => return None,
         };
         let n = t.shown().len();
@@ -350,6 +406,63 @@ impl App {
             sel: 0,
             request,
         }));
+    }
+
+    /// `U`: CPU and memory of every running process, sampled every two seconds on a
+    /// thread until the overlay closes. A process counts its whole process tree.
+    pub(super) fn open_usage(&mut self) {
+        let request = next_generation();
+        let alive = Arc::new(AtomicBool::new(true));
+        if !cfg!(test) {
+            let (tx, stacks, alive) = (self.tx.clone(), self.all_stacks.clone(), alive.clone());
+            thread::spawn(move || {
+                let mut sampler = resources::Sampler::default();
+                while alive.load(Ordering::Relaxed) {
+                    let sample = sampler.sample(&stacks);
+                    if tx
+                        .send(Msg::Panel(PanelMsg::Usage(request, sample)))
+                        .is_err()
+                    {
+                        return;
+                    }
+                    thread::sleep(USAGE_EVERY);
+                }
+            });
+        }
+        self.panel = Some(Panel::Usage(Usage {
+            stacks: None,
+            sel: 0,
+            request,
+            alive,
+        }));
+    }
+
+    fn usage_key(&mut self, mut u: Usage, key: KeyEvent) -> Option<Exit> {
+        let rows = u.rows();
+        let n = rows.len();
+        let chosen = rows.get(u.sel).map(|(s, p)| (s.to_string(), p.to_string()));
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('U') => return None,
+            KeyCode::Down | KeyCode::Char('j') if n > 0 => u.sel = (u.sel + 1).min(n - 1),
+            KeyCode::Up | KeyCode::Char('k') => u.sel = u.sel.saturating_sub(1),
+            KeyCode::Enter => {
+                if let Some((stack, process)) = chosen
+                    && let Some(key_) = self
+                        .all_stacks
+                        .iter()
+                        .find(|s| s.id() == stack)
+                        .map(|s| s.key().to_path_buf())
+                {
+                    self.jump_to_stack(&key_);
+                    self.sel_proc = Some(process);
+                    self.focus = Focus::Processes;
+                    return None;
+                }
+            }
+            _ => {}
+        }
+        self.panel = Some(Panel::Usage(u));
+        None
     }
 
     fn ports_key(&mut self, mut p: Ports, key: KeyEvent) -> Option<Exit> {
@@ -496,6 +609,7 @@ impl App {
             Some(Panel::Tasks(t)) => self.draw_tasks(f, area, t),
             Some(Panel::Worktrees(w)) => self.draw_worktrees(f, area, w),
             Some(Panel::Ports(p)) => self.draw_ports(f, area, p),
+            Some(Panel::Usage(u)) => self.draw_usage(f, area, u),
             None => {}
         }
     }
@@ -841,6 +955,88 @@ impl App {
         }
         let h = inner.height as usize;
         let skip = (p.sel + 2).saturating_sub(h);
+        f.render_widget(
+            Paragraph::new(lines.into_iter().skip(skip).collect::<Vec<_>>()),
+            inner,
+        );
+    }
+
+    fn draw_usage(&self, f: &mut Frame, area: Rect, u: &Usage) {
+        let th = &self.theme;
+        let width = area.width.saturating_sub(4).min(90);
+        let rect = centered(area, width, area.height.saturating_sub(2));
+        f.render_widget(Clear, rect);
+        let block = Block::bordered()
+            .title(Span::styled(" CPU and memory ", th.bold(th.focus)))
+            .border_style(th.fg(th.focus));
+        let inner = block.inner(rect);
+        f.render_widget(block, rect);
+        let Some(stacks) = u.stacks.as_ref() else {
+            f.render_widget(Paragraph::new("Measuring ...").style(th.muted()), inner);
+            return;
+        };
+        if stacks.iter().all(|s| s.processes.is_empty()) {
+            f.render_widget(
+                Paragraph::new("No process is running.").style(th.muted()),
+                inner,
+            );
+            return;
+        }
+        let nw = stacks
+            .iter()
+            .flat_map(|s| s.processes.iter().map(|p| p.process.len() + 2))
+            .chain(stacks.iter().map(|s| s.stack.len()))
+            .max()
+            .unwrap_or(10)
+            .clamp(10, 40);
+        let mut lines = vec![Line::styled(
+            format!("  {:<nw$}  {:>6}  {:>7}  {:>5}", "", "CPU", "MEM", "procs"),
+            th.muted(),
+        )];
+        let mut i = 0;
+        let mut sel_line = 0;
+        for s in stacks.iter().filter(|s| !s.processes.is_empty()) {
+            lines.push(Line::styled(
+                format!(
+                    "  {:<nw$}  {:>6}  {:>7}",
+                    truncate(&s.stack, nw),
+                    resources::percent(s.cpu),
+                    resources::bytes(s.memory)
+                ),
+                th.bold(th.text),
+            ));
+            for p in &s.processes {
+                let sel = i == u.sel;
+                if sel {
+                    sel_line = lines.len();
+                }
+                let name = format!("  {}", p.process);
+                lines.push(Line::from(vec![
+                    Span::styled(if sel { "▸ " } else { "  " }, th.bold(th.focus)),
+                    Span::styled(
+                        format!(
+                            "{:<nw$}  {:>6}  {:>7}  {:>5}",
+                            truncate(&name, nw),
+                            resources::percent(p.cpu),
+                            resources::bytes(p.memory),
+                            p.pids.len()
+                        ),
+                        if sel {
+                            th.bold(th.focus)
+                        } else {
+                            Style::new().fg(th.text)
+                        },
+                    ),
+                ]));
+                i += 1;
+            }
+        }
+        lines.push(Line::styled(
+            "  A process counts every process it started. CPU is percent of one core.",
+            th.muted(),
+        ));
+        let h = inner.height as usize;
+        let skip = (sel_line + 2).saturating_sub(h);
         f.render_widget(
             Paragraph::new(lines.into_iter().skip(skip).collect::<Vec<_>>()),
             inner,

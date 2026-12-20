@@ -14,7 +14,7 @@ fn main() -> Result<()> {
     match cli.command.unwrap_or(Cmd::Ui) {
         Cmd::Ui => dashboard(),
         Cmd::Ls { all, group, json } => cli::ls(all, group.as_deref(), json),
-        Cmd::Ps { stack, json } => cli::ps(stack.stack.as_deref(), json),
+        Cmd::Ps { stack, usage, json } => cli::ps(stack.stack.as_deref(), json, usage),
         Cmd::Logs {
             processes,
             stack,

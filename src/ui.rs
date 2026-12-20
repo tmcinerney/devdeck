@@ -73,6 +73,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("b", "the stack's tasks: list and run them"),
             ("B", "every worktree: branch vs main, idle, merged"),
             ("P", "every port of every stack, with clashes"),
+            ("U", "CPU and memory per process and stack, live"),
         ],
     ),
     (
@@ -1474,6 +1475,7 @@ impl App {
             KeyCode::Char('b') => self.open_tasks(),
             KeyCode::Char('B') => self.open_worktrees(),
             KeyCode::Char('P') => self.open_ports(),
+            KeyCode::Char('U') => self.open_usage(),
             KeyCode::Char('O') => self.open_next_port(),
             KeyCode::Char('?') => self.help = true,
             // Panes sit left to right (stacks, processes, logs): h/l and the arrows
@@ -2301,6 +2303,7 @@ impl App {
             add("b", "tasks");
             add("B", "worktrees");
             add("P", "ports");
+            add("U", "cpu/mem");
         }
         h.retain(|(k, _)| {
             let c = k.chars().next().unwrap_or(' ');
