@@ -40,6 +40,8 @@ test('every dashboard frame fits its box at a legible size', async ({ page }) =>
   await open(page);
   // Show every tour step at once so each frame is measured, not only the first.
   await page.evaluate(() => document.querySelectorAll('.tour .step').forEach((s) => (s.hidden = false)));
+  // Measure with both weights of the frame font in place, never a fallback.
+  await page.evaluate(() => Promise.all(['400', '700'].map((w) => document.fonts.load(`${w} 12px "JetBrains Mono"`))));
   const frames = await page.locator('pre.term').evaluateAll((els) => els
     .filter((e) => e.offsetParent !== null)
     .map((e) => ({

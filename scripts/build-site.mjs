@@ -71,6 +71,7 @@ html = html.replace(/<pre class="term"([^>]*)><\/pre>/g, (whole, attrs) => {
 });
 // A frame the regex missed (reordered attributes, a stray >) must fail the build, not ship empty.
 if (!frames || /<pre class="term"/.test(html) || /<pre class="term [wn]"[^>]*><\/pre>/.test(html)) throw new Error('a terminal frame was not filled');
+if (inline) html = html.replace(/<link rel="preload"[^>]*>\n/g, '');
 if (inline) html = html.replace(/url\((fonts\/[^)]+\.woff2)\)/g, (_, f) => `url(data:font/woff2;base64,${fs.readFileSync(`site/${f}`).toString('base64')})`);
 
 fs.rmSync('site/dist', { recursive: true, force: true });
