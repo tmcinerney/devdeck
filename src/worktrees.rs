@@ -149,10 +149,14 @@ fn inspect(path: &Path, base: Option<&str>) -> Worktree {
         (Some(b), Some(br)) => b == br || b.rsplit('/').next() == Some(br),
         _ => false,
     };
+    // Without --no-optional-locks, status may refresh the index and take index.lock,
+    // making the user's own git commands fail while devdeck looks.
+    let dirty =
+        git(path, &["--no-optional-locks", "status", "--porcelain"]).is_some_and(|s| !s.is_empty());
     Worktree {
         path: path.to_path_buf(),
         merged: ahead == Some(0) && !is_base && branch.is_some(),
-        dirty: git(path, &["status", "--porcelain"]).is_some_and(|s| !s.is_empty()),
+        dirty,
         last_commit: git(path, &["log", "-1", "--format=%ct"]).and_then(|t| t.parse().ok()),
         branch,
         ahead,
@@ -186,6 +190,9 @@ pub fn stack_state(s: &Stack) -> String {
 
 /// Every worktree of every repo that has a stack (running or startable), with git
 /// facts gathered in parallel. Blocking: up to a few seconds with many worktrees.
+/// How many worktrees of one repo are inspected at once.
+const SURVEY_PARALLEL: usize = 8;
+
 pub fn survey(stacks: &[Stack]) -> Vec<Repo> {
     // Repos by their main checkout (the first entry of `git worktree list`).
     let mut mains: BTreeMap<PathBuf, ()> = BTreeMap::new();
@@ -202,14 +209,18 @@ pub fn survey(stacks: &[Stack]) -> Vec<Repo> {
             std::thread::spawn(move || {
                 let base = base_branch(&main);
                 let paths = worktree_paths(&main);
-                let inner: Vec<_> = paths
-                    .into_iter()
-                    .map(|p| {
-                        let base = base.clone();
-                        std::thread::spawn(move || inspect(&p, base.as_deref()))
-                    })
-                    .collect();
-                let worktrees = inner.into_iter().filter_map(|h| h.join().ok()).collect();
+                // A few git processes at a time, not one per worktree: a repo can have
+                // a hundred.
+                let mut worktrees = Vec::with_capacity(paths.len());
+                for chunk in paths.chunks(SURVEY_PARALLEL) {
+                    std::thread::scope(|scope| {
+                        let running: Vec<_> = chunk
+                            .iter()
+                            .map(|p| scope.spawn(|| inspect(p, base.as_deref())))
+                            .collect();
+                        worktrees.extend(running.into_iter().filter_map(|h| h.join().ok()));
+                    });
+                }
                 Repo {
                     name: main
                         .file_name()
