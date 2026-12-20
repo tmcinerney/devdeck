@@ -309,6 +309,10 @@ pub fn parse_list(line: &str) -> Result<Vec<ProcessInfo>> {
 }
 
 /// Open a live attach stream: a snapshot, then status changes and log lines. Read-only.
+/// The longest attach event devdeck reads; a longer one is skipped, so one huge line
+/// can't grow memory without limit.
+const MAX_EVENT: usize = 1 << 20;
+
 pub fn attach(socket: &Path) -> Result<Attach> {
     let mut stream = connect(socket, Duration::from_millis(1500))?;
     stream.write_all(b"{\"command\":\"attach\"}\n")?;
@@ -316,7 +320,8 @@ pub fn attach(socket: &Path) -> Result<Attach> {
     stream.set_read_timeout(None)?;
     Ok(Attach {
         reader: BufReader::new(stream),
-        pending: String::new(),
+        pending: Vec::new(),
+        overlong: false,
         skipped: 0,
     })
 }
@@ -325,8 +330,11 @@ pub fn attach(socket: &Path) -> Result<Attach> {
 /// log in one burst, then sends status changes and log lines as they happen.
 pub struct Attach {
     reader: BufReader<UnixStream>,
-    /// A line cut short by a timeout, finished by the next read.
-    pending: String,
+    /// A line cut short by a timeout, finished by the next read. Bytes, not text, so a
+    /// character split across two reads survives.
+    pending: Vec<u8>,
+    /// The line being read passed `MAX_EVENT` and is being skipped to its end.
+    overlong: bool,
     /// Lines that didn't parse as an event and were skipped.
     pub skipped: usize,
 }
@@ -342,16 +350,9 @@ impl Attach {
         // peer can't block the read; it returns end of stream once they're drained.
         let _ = self.reader.get_ref().set_read_timeout(quiet);
         loop {
-            match self.reader.read_line(&mut self.pending) {
-                Ok(0) => return None,
-                Ok(_) if !self.pending.ends_with('\n') => continue,
-                Ok(_) => {
-                    let line = std::mem::take(&mut self.pending);
-                    match serde_json::from_str::<AttachEvent>(&line) {
-                        Ok(ev) => return Some(Ok(ev)),
-                        Err(_) => self.skipped += 1,
-                    }
-                }
+            let buf = match self.reader.fill_buf() {
+                Ok(buf) => buf,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(e)
                     if matches!(
                         e.kind(),
@@ -361,6 +362,35 @@ impl Attach {
                     return None;
                 }
                 Err(e) => return Some(Err(e.into())),
+            };
+            if buf.is_empty() {
+                return None;
+            }
+            let Some(end) = buf.iter().position(|&b| b == b'\n') else {
+                let n = buf.len();
+                if !self.overlong {
+                    if self.pending.len() + n > MAX_EVENT {
+                        self.overlong = true;
+                        self.pending.clear();
+                    } else {
+                        self.pending.extend_from_slice(buf);
+                    }
+                }
+                self.reader.consume(n);
+                continue;
+            };
+            if !self.overlong {
+                self.pending.extend_from_slice(&buf[..end]);
+            }
+            self.reader.consume(end + 1);
+            let line = std::mem::take(&mut self.pending);
+            if std::mem::take(&mut self.overlong) || line.len() > MAX_EVENT {
+                self.skipped += 1;
+                continue;
+            }
+            match serde_json::from_slice::<AttachEvent>(&line) {
+                Ok(ev) => return Some(Ok(ev)),
+                Err(_) => self.skipped += 1,
             }
         }
     }
@@ -460,5 +490,44 @@ mod tests {
         assert_eq!(got.len(), 2, "{got:?} skipped {}", events.skipped);
         assert!(matches!(&got[1], AttachEvent::Log { line, .. } if line == "after"));
         assert_eq!(events.skipped, 2);
+    }
+
+    #[test]
+    fn a_character_split_across_reads_survives_and_a_huge_line_is_skipped() {
+        use std::os::unix::net::UnixListener;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            let mut req = String::new();
+            BufReader::new(c.try_clone().unwrap())
+                .read_line(&mut req)
+                .unwrap();
+            let line = "{\"event\":\"log\",\"name\":\"web\",\"stream\":\"stdout\",\"line\":\"caf\u{e9}\"}\n";
+            let bytes = line.as_bytes();
+            let cut = line.find('\u{e9}').unwrap() + 1; // inside the two-byte é
+            c.write_all(&bytes[..cut]).unwrap();
+            std::thread::sleep(Duration::from_millis(150));
+            c.write_all(&bytes[cut..]).unwrap();
+            let huge = format!(
+                "{{\"event\":\"log\",\"name\":\"web\",\"stream\":\"stdout\",\"line\":\"{}\"}}\n",
+                "x".repeat(MAX_EVENT + 10)
+            );
+            c.write_all(huge.as_bytes()).unwrap();
+            c.write_all(line.as_bytes()).unwrap();
+        });
+        let mut events = attach(&path).unwrap();
+        // The first read times out mid-character; the line still arrives whole.
+        let mut got = Vec::new();
+        while got.len() < 2 {
+            match events.next_within(Some(Duration::from_millis(50))) {
+                Some(Ok(AttachEvent::Log { line, .. })) => got.push(line),
+                Some(other) => panic!("{other:?}"),
+                None => {}
+            }
+        }
+        assert_eq!(got, ["caf\u{e9}", "caf\u{e9}"]);
+        assert_eq!(events.skipped, 1, "the huge line is skipped");
     }
 }
