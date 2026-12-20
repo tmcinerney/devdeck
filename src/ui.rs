@@ -407,6 +407,9 @@ fn start(mode: Mode, demo: bool) -> Result<Exit> {
     let result = event_loop(&mut terminal, &mut app, &rx);
     let _ = crossterm::execute!(std::io::stdout(), DisableMouseCapture);
     ratatui::restore();
+    for what in panels::stop_running(|_| true) {
+        eprintln!("devdeck: stopped task {what}: it was still running");
+    }
     match TERMINATED.load(std::sync::atomic::Ordering::Relaxed) {
         0 => result,
         sig => Err(crate::cli::ExitStatus(128 + sig as u8).into()),

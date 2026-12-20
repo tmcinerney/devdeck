@@ -112,6 +112,33 @@ pub(super) struct Tasks {
     pub(super) armed: Option<String>,
 }
 
+/// A task started from the overlay that hasn't ended: its process group, so it can be
+/// stopped from the overlay (`x`) or when devdeck quits.
+pub(super) struct Running {
+    pub(super) generation: u64,
+    pub(super) pgid: i32,
+    pub(super) what: String,
+}
+
+pub(super) fn running() -> &'static std::sync::Mutex<Vec<Running>> {
+    static RUNNING: std::sync::Mutex<Vec<Running>> = std::sync::Mutex::new(Vec::new());
+    &RUNNING
+}
+
+/// SIGTERM the process group of each running task that `which` picks; returns what was
+/// signalled. devdeck reads a task's output through pipes, so one left running after
+/// devdeck quits would die of SIGPIPE part-way through, or run on unseen.
+pub(super) fn stop_running(which: impl Fn(&Running) -> bool) -> Vec<String> {
+    let mut stopped = Vec::new();
+    for r in running().lock().unwrap().iter().filter(|r| which(r)) {
+        // SAFETY: kill() has no memory-safety preconditions.
+        if unsafe { libc::kill(-r.pgid, libc::SIGTERM) } == 0 {
+            stopped.push(r.what.clone());
+        }
+    }
+    stopped
+}
+
 pub(super) struct Run {
     pub(super) generation: u64,
     pub(super) task: String,
@@ -179,6 +206,9 @@ pub(super) fn hints(p: &Panel) -> Vec<(&'static str, String)> {
             if !t.shown().is_empty() {
                 out.push(h("enter", if t.armed.is_some() { "run it" } else { "run" }));
                 out.push(h("j/k", "move"));
+            }
+            if t.run.as_ref().is_some_and(|r| r.done.is_none()) {
+                out.push(h("x", "stop task"));
             }
             out.push(h("r", "re-read"));
             out.push(h("a", if t.all { "declared only" } else { "all tasks" }));
@@ -344,6 +374,12 @@ impl App {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('b') => return None,
             KeyCode::Down | KeyCode::Char('j') if n > 0 => t.sel = (t.sel + 1).min(n - 1),
             KeyCode::Up | KeyCode::Char('k') => t.sel = t.sel.saturating_sub(1),
+            KeyCode::Char('x') if t.run.as_ref().is_some_and(|r| r.done.is_none()) => {
+                let generation = t.run.as_ref().map(|r| r.generation).unwrap_or_default();
+                if !stop_running(|r| r.generation == generation).is_empty() {
+                    self.set_status("stopping the task (SIGTERM to its process group)", false);
+                }
+            }
             KeyCode::Char('r') if t.run.as_ref().is_none_or(|r| r.done.is_some()) => {
                 self.request_tasks(&mut t, true)
             }
@@ -562,7 +598,14 @@ impl App {
                 .process_group(0)
                 .spawn();
             let mut child = match child {
-                Ok(c) => c,
+                Ok(c) => {
+                    running().lock().unwrap().push(Running {
+                        generation,
+                        pgid: c.id() as i32,
+                        what: format!("{task} in {id}"),
+                    });
+                    c
+                }
                 Err(e) => {
                     let _ = tx.send(Msg::Panel(PanelMsg::Done(
                         generation,
@@ -590,8 +633,15 @@ impl App {
             .map(|r| {
                 let tx = tx.clone();
                 thread::spawn(move || {
-                    for l in std::io::BufReader::new(r).lines().map_while(Result::ok) {
-                        if tx.send(line(launcher::strip_ansi(&l))).is_err() {
+                    // By bytes, so a line that isn't UTF-8 is shown (lossily) rather
+                    // than ending the reader and losing the rest of the output.
+                    for l in std::io::BufReader::new(r)
+                        .split(b'\n')
+                        .map_while(Result::ok)
+                    {
+                        let l = String::from_utf8_lossy(&l);
+                        let l = l.strip_suffix('\r').unwrap_or(&l);
+                        if tx.send(line(launcher::strip_ansi(l))).is_err() {
                             return;
                         }
                     }
@@ -601,7 +651,12 @@ impl App {
             for r in readers {
                 let _ = r.join();
             }
-            let (ok, how) = match child.wait() {
+            let waited = child.wait();
+            running()
+                .lock()
+                .unwrap()
+                .retain(|r| r.generation != generation);
+            let (ok, how) = match waited {
                 Ok(s) if s.success() => (true, "done".to_string()),
                 Ok(s) => (false, format!("failed ({s})")),
                 Err(e) => (false, format!("failed: {e}")),

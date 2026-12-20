@@ -464,3 +464,28 @@ fn usage_shows_each_process_and_stack_total() {
     assert!(app.panel.is_none());
     assert_eq!(app.sel_proc.as_deref(), Some("db"));
 }
+
+#[test]
+fn a_running_task_can_be_stopped_with_its_whole_process_group() {
+    use std::os::unix::process::CommandExt;
+    // A task that starts a child of its own, as `devenv tasks run` does.
+    let mut child = std::process::Command::new("sh")
+        .args(["-c", "sleep 30 & wait"])
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let generation = u64::MAX - 7;
+    panels::running().lock().unwrap().push(panels::Running {
+        generation,
+        pgid: child.id() as i32,
+        what: "seed in shop".into(),
+    });
+    let stopped = panels::stop_running(|r| r.generation == generation);
+    panels::running()
+        .lock()
+        .unwrap()
+        .retain(|r| r.generation != generation);
+    assert_eq!(stopped, vec!["seed in shop".to_string()]);
+    let status = child.wait().unwrap();
+    assert!(!status.success(), "the task was stopped: {status}");
+}
