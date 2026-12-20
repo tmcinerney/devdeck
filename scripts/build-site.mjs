@@ -60,7 +60,7 @@ html = html.replace(/<pre class="term"([^>]*)><\/pre>/g, (whole, attrs) => {
   const a11y = ` role="img" aria-label="${label || 'The devdeck dashboard over made-up stacks; the caption below describes it.'}"`;
   frames++;
   let out = `<pre class="term w"${a11y}>${frame(get('size'), keys)}</pre>`;
-  if (get('narrow')) out += `<pre class="term n" tabindex="0"${a11y}>${frame(get('narrow'), keys)}</pre>`;
+  if (get('narrow')) out += `<pre class="term n"${a11y}>${frame(get('narrow'), keys)}</pre>`;
   return out;
 });
 // A frame the regex missed (reordered attributes, a stray >) must fail the build, not ship empty.

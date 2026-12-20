@@ -23,6 +23,9 @@
 :root{color-scheme:light dark;--crust:light-dark(#e6e9ef,#11111b);--base:light-dark(#eff1f5,#1e1e2e);--line:light-dark(#ccd0da,#313244);--ink:light-dark(#4c4f69,#cdd6f4);--head:light-dark(#11111b,#fff);--dim:light-dark(#5c5f77,#a6adc8);--faint:light-dark(#6c6f85,#8a8fa8);--blue:light-dark(#1e66f5,#89b4fa);--green:light-dark(#40a02b,#a6e3a1);--red:light-dark(#d20f39,#f38ba8);--amber:light-dark(#df8e1d,#f9e2af);--mono:'JetBrains Mono',ui-monospace,Menlo,monospace}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+/* iOS enlarges text it thinks is too small, in landscape above all; terminal frames are
+   sized to fit their columns exactly, so that would break them. */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 body{margin:0;background:var(--base);color:var(--ink);font:16.5px/1.6 system-ui,-apple-system,'Segoe UI',sans-serif;overflow-x:clip}
 a{color:var(--blue);text-underline-offset:3px}
 a:focus-visible,button:focus-visible{outline:2px solid var(--blue);outline-offset:3px;border-radius:3px}
@@ -60,7 +63,7 @@ nav a:hover{color:var(--head)}
 /* terminal frames: the build fills them with `devdeck snapshot --demo --html` */
 .frame{border:1px solid #313244;border-radius:6px;background:#1e1e2e;color-scheme:dark;container-type:inline-size;overflow:hidden}
 pre.term{margin:0;padding:1.2cqi 1.4cqi;color:#cdd6f4;font:400 calc(97cqi / 124 / .6) / 1.32 var(--mono);white-space:pre}
-pre.term.n{display:none;font-size:max(9px,calc(97cqi / 80 / .6));overflow-x:auto}
+pre.term.n{display:none;font-size:calc(97cqi / 80 / .6)}
 @media(max-width:700px){pre.term.w{display:none}pre.term.n{display:block}}
 
 .tour figcaption{display:flex;align-items:flex-start;gap:16px;margin-top:16px;flex-wrap:wrap}
