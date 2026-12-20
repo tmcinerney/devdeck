@@ -177,7 +177,7 @@ Vim motions and arrow keys both work, and so does the mouse.
 | `O` | Open the process's ports one after another |
 | `W` | Wait until every process in the stack settles, then summarise (`3 ready, 1 gave_up`) |
 | `t` | Show or hide stopped worktrees of the same repos, so `S` can start one |
-| `a` | Hand off to `devenv processes attach` in that stack |
+| `a` | Open `devenv processes attach` for that stack; `q` or Ctrl-C there detaches and returns to the dashboard, leaving the processes running |
 | `?`, `q` | Help, quit (stacks keep running) |
 | Mouse | Click a stack, tab, process or pane to select it; the wheel scrolls logs and moves through lists. Drag over log lines to copy them (whole lines, without the other panes). Hold Shift (Option in some terminals) for the terminal's own selection |
 

@@ -2529,7 +2529,7 @@ impl App {
             ("O", "open the process's ports one by one"),
             ("W", "wait until every process settles, then summarise"),
             ("t", "show or hide stopped worktrees you can start"),
-            ("a", "hand off to devenv processes attach"),
+            ("a", "devenv processes attach (q returns here)"),
             (
                 "mouse",
                 "click to select, wheel to scroll; Shift-drag selects text",
