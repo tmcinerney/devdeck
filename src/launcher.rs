@@ -178,14 +178,10 @@ pub fn parse_tasks(json: &str) -> Result<Vec<Task>> {
     Ok(tasks)
 }
 
-/// The command `devdeck run` runs, as argv, in the stack's folder.
-pub fn run_argv(task: &str) -> Vec<String> {
-    vec![
-        crate::actions::devenv_bin(),
-        "tasks".into(),
-        "run".into(),
-        task.into(),
-    ]
+/// The command `devdeck run` runs, as argv, in the stack's folder, after the stack's
+/// group's launch prefix.
+pub fn run_argv(prefix: &[String], task: &str) -> Vec<String> {
+    crate::actions::with_prefix(prefix, ["tasks".into(), "run".into(), task.into()])
 }
 
 /// How a command reads in `--dry-run` and confirmations: `cd DIR && cmd args`.
@@ -236,7 +232,9 @@ pub fn stopped_note(s: &Stack) -> String {
 
 /// The confirmation for `S` on a stopped stack.
 pub fn up_lines(s: &Stack, root: &std::path::Path) -> Vec<String> {
-    let mut lines = vec![format!("Runs `devenv up -d` in {}", root.display())];
+    let prefix = crate::groups::launch_prefix(s);
+    let cmd = crate::actions::with_prefix(&prefix, ["up".into(), "-d".into()]);
+    let mut lines = vec![format!("Runs `{}` in {}", cmd.join(" "), root.display())];
     if let Some(b) = &s.binding {
         if !b.profiles.is_empty() {
             lines.push(format!(
@@ -254,18 +252,12 @@ pub fn up_lines(s: &Stack, root: &std::path::Path) -> Vec<String> {
 /// The folder a task command acts on: `--stack` (a stack or any devenv folder), else
 /// the stack holding the current folder, else the current folder if it has a devenv.nix.
 /// Never falls back to some other checkout.
-pub fn folder(stack: Option<&str>) -> Result<(PathBuf, String, Option<Binding>)> {
+pub fn folder(stack: Option<&str>) -> Result<Stack> {
     let stacks = crate::discovery::discover();
-    let plain = |dir: PathBuf| {
-        let id = dir
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| dir.display().to_string());
-        (dir, id, None)
-    };
+    let plain = |dir: PathBuf| crate::discovery::describe(dir, None, None);
     if let Some(q) = stack {
         if let Ok(s) = crate::cli::find_stack(&stacks, q) {
-            return Ok((s.root.clone(), s.id(), s.binding.clone()));
+            return Ok(s.clone());
         }
         if let Ok(dir) = std::fs::canonicalize(q)
             && dir.join("devenv.nix").is_file()
@@ -276,7 +268,7 @@ pub fn folder(stack: Option<&str>) -> Result<(PathBuf, String, Option<Binding>)>
     }
     let cwd = std::env::current_dir()?;
     if let Some(s) = crate::cli::stack_at(&stacks, &cwd) {
-        return Ok((s.root.clone(), s.id(), s.binding.clone()));
+        return Ok(s.clone());
     }
     if let Some(dir) = cwd.ancestors().find(|d| d.join("devenv.nix").is_file()) {
         return Ok(plain(dir.to_path_buf()));
@@ -301,18 +293,21 @@ pub fn dry_run(mut stacks: Vec<String>, flag: Option<String>, args: &[&str]) -> 
         stacks.iter().map(|s| Some(s.as_str())).collect()
     };
     for q in queries {
-        let (root, _, _) = folder(q)?;
-        let mut argv = vec![crate::actions::devenv_bin()];
-        argv.extend(args.iter().map(|a| a.to_string()));
-        println!("{}", shell_line(&root, &argv));
+        let s = folder(q)?;
+        let argv = crate::actions::with_prefix(
+            &crate::groups::launch_prefix(&s),
+            args.iter().map(|a| a.to_string()),
+        );
+        println!("{}", shell_line(&s.root, &argv));
     }
     Ok(())
 }
 
 /// `devdeck tasks`.
 pub fn list_cmd(stack: Option<&str>, all: bool, refresh: bool, json: bool) -> Result<()> {
-    let (root, id, binding) = folder(stack)?;
-    let mut tasks = tasks(&root, binding.as_ref(), refresh)?;
+    let s = folder(stack)?;
+    let id = s.id();
+    let mut tasks = tasks(&s.root, s.binding.as_ref(), refresh)?;
     if !all {
         tasks.retain(Task::is_user_task);
     }
@@ -335,13 +330,14 @@ pub fn list_cmd(stack: Option<&str>, all: bool, refresh: bool, json: bool) -> Re
 /// `devdeck run`: `devenv tasks run TASK` in the stack's folder, output passed through,
 /// exit status kept.
 pub fn run_cmd(stack: Option<&str>, task: &str, dry_run: bool) -> Result<()> {
-    let (root, id, _) = folder(stack)?;
-    let argv = run_argv(task);
+    let s = folder(stack)?;
+    let (root, id) = (s.root.clone(), s.id());
+    let argv = run_argv(&crate::groups::launch_prefix(&s), task);
     if dry_run {
         println!("{}", shell_line(&root, &argv));
         return Ok(());
     }
-    eprintln!("devdeck: {id}: {}", argv[1..].join(" "));
+    eprintln!("devdeck: {id}: {}", argv.join(" "));
     let started = Instant::now();
     let status = Command::new(&argv[0])
         .args(&argv[1..])

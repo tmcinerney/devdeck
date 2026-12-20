@@ -56,6 +56,8 @@ long flag names shown below in commands you write.
 - `down`, and `stop` on processes the user didn't name, stop services other work may
   depend on. Confirm with the user unless they asked for exactly that.
 - A stack shown as `hung` is not answering its socket; don't act on it without asking.
+- When the user keeps groups of stacks apart (`devdeck ls --json` shows each stack's
+  `group`, such as work and personal), stay inside the group you were asked about.
 - Add `--json` when you will parse output. Exit status is non-zero on failure.
 - `devdeck config` shows the settings in effect (config file and `DEVDECK_*` variables).
 "#;

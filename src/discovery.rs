@@ -47,6 +47,9 @@ pub struct Stack {
     /// devenv's trust entry for the folder: where an out-of-tree binding comes from and
     /// the profiles saved with it (see `trust`).
     pub binding: Option<crate::trust::Binding>,
+    /// The owner in the checkout's git remote (`acme` in `git@github.com:acme/shop`),
+    /// which decides the stack's group (see `groups`).
+    pub owner: Option<String>,
 }
 
 impl Stack {
@@ -429,9 +432,10 @@ fn identify(runtime: &Path) -> Option<Stack> {
     Some(stack)
 }
 
-fn describe(root: PathBuf, runtime: Option<PathBuf>, pid: Option<i32>) -> Stack {
+pub fn describe(root: PathBuf, runtime: Option<PathBuf>, pid: Option<i32>) -> Stack {
     let worktree = git_root(&root);
     let branch = worktree.as_deref().and_then(git_branch);
+    let owner = worktree.as_deref().and_then(crate::groups::remote_owner);
     Stack {
         live: pid.is_some(),
         root,
@@ -448,6 +452,7 @@ fn describe(root: PathBuf, runtime: Option<PathBuf>, pid: Option<i32>) -> Stack 
         processes: Vec::new(),
         error: None,
         binding: None,
+        owner,
     }
 }
 
@@ -581,6 +586,7 @@ mod tests {
             processes: procs,
             error: None,
             binding: None,
+            owner: None,
         }
     }
 

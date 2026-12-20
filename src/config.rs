@@ -23,6 +23,7 @@ struct File {
     open_ports: Option<Vec<String>>,
     http: Option<HttpFile>,
     logs: Option<LogsFile>,
+    groups: Option<std::collections::BTreeMap<String, crate::groups::Group>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -70,6 +71,8 @@ pub struct Config {
     pub open_ports: Vec<String>,
     pub http: Http,
     pub logs: Logs,
+    /// Named groups of stacks by git remote owner, each with a launch prefix.
+    pub groups: std::collections::BTreeMap<String, crate::groups::Group>,
     /// Where the file was read from, if one exists.
     pub file: Option<PathBuf>,
     /// Where each setting came from, by key.
@@ -285,6 +288,7 @@ fn load(path: &Path, env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result
     let logs_file = file.logs.unwrap_or_default();
     from_file("logs.history", logs_file.history.is_some());
     from_file("logs.keep", logs_file.keep.is_some());
+    from_file("groups", file.groups.is_some());
     let history = logs_file.history.unwrap_or(2000);
     let keep = logs_file.keep.unwrap_or(10_000).max(history).max(1);
 
@@ -313,6 +317,7 @@ fn load(path: &Path, env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result
             path: path_req,
         },
         logs: Logs { history, keep },
+        groups: file.groups.unwrap_or_default(),
         file: found,
         sources,
     })
@@ -362,6 +367,15 @@ pub const TEMPLATE: &str = r#"# devdeck settings. Every key is optional; DEVDECK
 # history = 2000
 # Lines per process kept while the dashboard is open; at least `history`.
 # keep = 10000
+
+# Groups of stacks, by the owner in their checkout's git remote. `devdeck ls --group`
+# filters by them, `x` stops only stacks in the selected stack's group, and
+# `launch_prefix` goes in front of `devenv` when devdeck starts a stack or runs a task.
+# [groups.work]
+# owners = ["acme"]
+# launch_prefix = ["secrets-tool", "exec", "--"]
+# [groups.personal]
+# owners = ["my-github-name"]
 "#;
 
 /// `devdeck config`: print the effective settings.
@@ -428,6 +442,14 @@ pub fn show(json: bool) -> Result<()> {
         ("http.path", format!("{:?}", c.http.path)),
         ("logs.history", c.logs.history.to_string()),
         ("logs.keep", c.logs.keep.to_string()),
+        (
+            "groups",
+            c.groups
+                .iter()
+                .map(|(n, g)| format!("{n}: {:?} {:?}", g.owners, g.launch_prefix))
+                .collect::<Vec<_>>()
+                .join("; "),
+        ),
     ];
     for (k, v) in rows {
         println!("{k:<20} = {v:<40}  # {}", src(k));

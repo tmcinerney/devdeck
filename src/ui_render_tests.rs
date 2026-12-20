@@ -64,6 +64,7 @@ fn app_stack() -> App {
         ],
         error: None,
         binding: None,
+        owner: None,
     };
     let key = stack.key();
     app.attached.insert(key.clone(), 0);

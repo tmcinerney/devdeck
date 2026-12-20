@@ -36,6 +36,8 @@ pub enum Action {
 pub struct Target {
     pub root: PathBuf,
     pub socket: Option<PathBuf>,
+    /// Put in front of `devenv` (the stack's group's `launch_prefix`).
+    pub prefix: Vec<String>,
 }
 
 impl Target {
@@ -43,6 +45,7 @@ impl Target {
         Target {
             root: stack.root.clone(),
             socket: stack.socket(),
+            prefix: crate::groups::launch_prefix(stack),
         }
     }
 }
@@ -77,6 +80,14 @@ impl Action {
 
 pub fn devenv_bin() -> String {
     crate::config::get().devenv.clone()
+}
+
+/// `prefix… devenv args…` as argv.
+pub fn with_prefix(prefix: &[String], args: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut argv = prefix.to_vec();
+    argv.push(devenv_bin());
+    argv.extend(args);
+    argv
 }
 
 /// How long a CLI action may run before devdeck stops waiting. The action itself keeps
@@ -123,16 +134,17 @@ pub fn run(target: &Target, action: &Action) -> Result<String> {
             let summary: Vec<String> = counts.iter().map(|(k, v)| format!("{v} {k}")).collect();
             Ok(format!("settled: {}", summary.join(", ")))
         }
-        Action::Down | Action::Up => run_cli(&target.root, action),
+        Action::Down | Action::Up => run_cli(&target.root, &target.prefix, action),
     }
 }
 
-fn run_cli(root: &Path, action: &Action) -> Result<String> {
+fn run_cli(root: &Path, prefix: &[String], action: &Action) -> Result<String> {
     if !root.is_dir() {
         bail!("{} no longer exists", root.display());
     }
-    let mut cmd = Command::new(devenv_bin());
-    cmd.args(action.cli_args()).current_dir(root);
+    let argv = with_prefix(prefix, action.cli_args().iter().map(|a| a.to_string()));
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..]).current_dir(root);
     run_captured(cmd, &action.describe(), CLI_DEADLINE)
         .with_context(|| format!("in {}", root.display()))
 }
@@ -194,11 +206,24 @@ fn last_line(text: &str) -> String {
 }
 
 /// Stacks that "stop all but this" would stop: every other reachable stack, except
-/// pinned shared stacks such as a shared Postgres, which other worktrees depend on.
+/// pinned shared stacks such as a shared Postgres, which other worktrees depend on, and
+/// stacks in another group than the kept one (when it has one), so stopping work stacks
+/// never touches personal ones.
 pub fn stop_others_targets<'a>(stacks: &'a [Stack], keep: &Path) -> Vec<&'a Stack> {
+    stop_others_in(&crate::config::get().groups, stacks, keep)
+}
+
+fn stop_others_in<'a>(
+    groups: &crate::groups::Groups,
+    stacks: &'a [Stack],
+    keep: &Path,
+) -> Vec<&'a Stack> {
+    let group_of = |s: &Stack| crate::groups::group_in(groups, s);
+    let group = stacks.iter().find(|s| s.key() == keep).and_then(group_of);
     stacks
         .iter()
         .filter(|s| s.reachable() && !s.pinned && s.key() != keep)
+        .filter(|s| group.is_none() || group_of(s) == group)
         .collect()
 }
 
@@ -313,6 +338,42 @@ fn base64(input: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stop_others_stays_inside_the_kept_stacks_group() {
+        let mut groups = crate::groups::Groups::new();
+        for (g, o) in [("work", "acme"), ("personal", "me")] {
+            groups.insert(
+                g.into(),
+                crate::groups::Group {
+                    owners: vec![o.into()],
+                    launch_prefix: vec![],
+                },
+            );
+        }
+        let s = |root: &str, owner: &str| Stack {
+            root: root.into(),
+            live: true,
+            owner: (!owner.is_empty()).then(|| owner.to_string()),
+            ..Default::default()
+        };
+        let stacks = [
+            s("/w/shop", "acme"),
+            s("/w/admin", "acme"),
+            s("/p/blog", "me"),
+            s("/x/lib", ""),
+        ];
+        let names = |keep: &str| -> Vec<String> {
+            stop_others_in(&groups, &stacks, Path::new(keep))
+                .iter()
+                .map(|s| s.root.display().to_string())
+                .collect()
+        };
+        assert_eq!(names("/w/shop"), ["/w/admin"]);
+        assert_eq!(names("/p/blog"), Vec::<String>::new());
+        // An ungrouped stack keeps the old behaviour: every other stack.
+        assert_eq!(names("/x/lib"), ["/w/shop", "/w/admin", "/p/blog"]);
+    }
 
     #[test]
     fn base64_matches_reference() {

@@ -25,6 +25,8 @@ pub(super) struct Tasks {
     pub(super) root: PathBuf,
     pub(super) id: String,
     pub(super) binding: Option<crate::trust::Binding>,
+    /// The stack's group's launch prefix.
+    pub(super) prefix: Vec<String>,
     /// None while devenv is asked.
     pub(super) list: Option<Result<Vec<Task>, String>>,
     /// devenv's own tasks and processes too (`a`).
@@ -92,6 +94,7 @@ impl App {
             root: s.root.clone(),
             id: s.id(),
             binding: s.binding.clone(),
+            prefix: crate::groups::launch_prefix(s),
             list: None,
             all: false,
             sel: 0,
@@ -210,7 +213,7 @@ impl App {
         if cfg!(test) {
             return run;
         }
-        let argv = launcher::run_argv(&task);
+        let argv = launcher::run_argv(&t.prefix, &task);
         let (tx, root, id) = (self.tx.clone(), t.root.clone(), t.id.clone());
         thread::spawn(move || {
             use std::io::BufRead;

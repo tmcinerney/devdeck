@@ -4,6 +4,7 @@ mod cli;
 mod config;
 mod demo;
 mod discovery;
+mod groups;
 mod health;
 mod launcher;
 mod loglevel;
@@ -53,6 +54,9 @@ enum Cmd {
         /// Also list stopped stacks that could be started.
         #[arg(long, short = 'a', visible_alias = "available")]
         all: bool,
+        /// Only stacks in this group (config `groups`, matched by git remote owner).
+        #[arg(long, short = 'g', value_name = "GROUP")]
+        group: Option<String>,
         /// Print JSON.
         #[arg(long)]
         json: bool,
@@ -281,7 +285,7 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command.unwrap_or(Cmd::Ui) {
         Cmd::Ui => dashboard(),
-        Cmd::Ls { all, json } => cli::ls(all, json),
+        Cmd::Ls { all, group, json } => cli::ls(all, group.as_deref(), json),
         Cmd::Ps { stack, json } => cli::ps(stack.stack.as_deref(), json),
         Cmd::Logs {
             processes,

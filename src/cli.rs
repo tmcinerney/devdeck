@@ -139,14 +139,30 @@ fn stack_json(s: &Stack) -> serde_json::Value {
         "runtime": s.runtime,
         "error": s.error,
         "processes": s.processes,
+        "owner": s.owner,
+        "group": crate::groups::group_of(s),
         "from": s.binding.as_ref().and_then(|b| b.from.clone()),
         "profiles": s.binding.as_ref().map(|b| b.profiles.clone()).unwrap_or_default(),
     })
 }
 
 /// `devdeck ls`: one line per stack.
-pub fn ls(all: bool, json: bool) -> Result<()> {
-    let stacks = live_stacks(all);
+pub fn ls(all: bool, group: Option<&str>, json: bool) -> Result<()> {
+    let mut stacks = live_stacks(all);
+    if let Some(g) = group {
+        if !crate::config::get().groups.contains_key(g) {
+            let known: Vec<String> = crate::config::get().groups.keys().cloned().collect();
+            bail!(
+                "no group {g:?} in the config; groups: {}",
+                if known.is_empty() {
+                    "none (see `devdeck config --init`)".into()
+                } else {
+                    known.join(", ")
+                }
+            );
+        }
+        stacks.retain(|s| crate::groups::group_of(s).as_deref() == Some(g));
+    }
     if json {
         let out: Vec<_> = stacks.iter().map(stack_json).collect();
         println!("{}", serde_json::to_string_pretty(&out)?);
@@ -624,6 +640,7 @@ pub fn lifecycle(stack: Option<&str>, action: Action) -> Result<PathBuf> {
             let target = Target {
                 root: dir.clone(),
                 socket: None,
+                prefix: Vec::new(),
             };
             let out = actions::run(&target, &action)?;
             println!("{}: {} {out}", dir.display(), action.describe());
@@ -822,6 +839,7 @@ mod tests {
                 .collect(),
             error: None,
             binding: None,
+            owner: None,
         }
     }
 

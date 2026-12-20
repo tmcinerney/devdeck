@@ -3362,6 +3362,7 @@ mod tests {
                 .collect(),
             error: None,
             binding: None,
+            owner: None,
         }
     }
 

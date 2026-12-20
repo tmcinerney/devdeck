@@ -257,7 +257,18 @@ path = "/"                                  # e.g. "/health"
 [logs]
 history = 2000                              # lines per process loaded on open
 keep = 10000                                # lines per process kept in memory
+
+[groups.work]                               # stacks whose git remote owner is acme
+owners = ["acme"]
+launch_prefix = ["secrets-tool", "exec", "--"]  # put in front of devenv for up and tasks
+[groups.personal]
+owners = ["my-github-name"]
 ```
+
+**Groups** sort stacks by the owner in their checkout's git remote. `devdeck ls --group
+work` lists one group, `x` stops only stacks in the selected stack's group, and a
+group's `launch_prefix` goes in front of `devenv` whenever devdeck starts one of its
+stacks or runs a task, so each group starts under its own credentials.
 
 | Key | Variable | Default |
 | --- | --- | --- |
