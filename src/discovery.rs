@@ -173,18 +173,20 @@ pub enum Health {
 pub fn discover() -> Vec<Stack> {
     let cfg = crate::config::get();
     let bases: Vec<&Path> = cfg.runtime_dirs.iter().map(PathBuf::as_path).collect();
-    discover_in_all(&bases, &cfg.pins)
+    discover_in_all(&bases, &cfg.pins, cfg.worktrees)
 }
 
+/// Discovery in one folder for tests. It never looks for stopped worktrees: those come
+/// from `git worktree list` in the test's own checkout, which differs per machine.
 #[cfg(test)]
 pub fn discover_in(base: &Path, pins: &[PathBuf]) -> Vec<Stack> {
-    discover_in_all(&[base], pins)
+    discover_in_all(&[base], pins, false)
 }
 
 /// How long one discovery pass waits for every socket, in total.
 const PROBE_DEADLINE: Duration = Duration::from_millis(2000);
 
-pub fn discover_in_all(bases: &[&Path], pins: &[PathBuf]) -> Vec<Stack> {
+pub fn discover_in_all(bases: &[&Path], pins: &[PathBuf], worktrees: bool) -> Vec<Stack> {
     let mut by_key: BTreeMap<PathBuf, Stack> = BTreeMap::new();
 
     // Identify live managers synchronously (cheap), then ask their sockets in parallel
@@ -261,7 +263,7 @@ pub fn discover_in_all(bases: &[&Path], pins: &[PathBuf]) -> Vec<Stack> {
         }
     }
 
-    if crate::config::get().worktrees {
+    if worktrees {
         add_stopped_worktrees(&mut by_key);
     }
 
