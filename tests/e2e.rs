@@ -235,7 +235,9 @@ fn attach_then_ctrl_c_returns_to_the_dashboard_and_q_restores_the_terminal() {
     assert_eq!(t.flag("alternate_on"), "0", "attach gets the normal screen");
 
     t.keys(&["C-c"]);
-    let screen = t.wait_for("Stacks");
+    // Wait for the status line, the last thing drawn on the way back: "Stacks" alone can
+    // match a frame that is still being painted.
+    let screen = t.wait_for("back from attach");
     assert!(screen.contains("shop"), "back on the dashboard:\n{screen}");
     assert!(
         screen.contains("warnings and errors") && screen.contains("back from attach"),
