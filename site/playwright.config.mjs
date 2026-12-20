@@ -3,16 +3,24 @@
 // Run from site/ after `node scripts/build-site.mjs`: `npx playwright test`.
 import { defineConfig, devices } from '@playwright/test';
 
-const sizes = {
-  'iphone-se': devices['iPhone SE (3rd gen)'],
-  'iphone-se-landscape': devices['iPhone SE (3rd gen) landscape'],
-  'iphone-15': devices['iPhone 15'],
-  'iphone-15-landscape': devices['iPhone 15 landscape'],
-  ipad: devices['iPad (gen 11)'],
-  'ipad-landscape': devices['iPad (gen 11) landscape'],
-  'desktop-1280': { viewport: { width: 1280, height: 800 } },
-  'desktop-1920': { viewport: { width: 1920, height: 1080 } },
-};
+// Each device runs in the engine it really ships: every iPhone and iPad browser is
+// WebKit, Android and desktop Chrome are Chromium. Desktops run in both.
+const desktop = (width, height) => ({ viewport: { width, height } });
+const targets = [
+  ['webkit', 'iphone-se', devices['iPhone SE (3rd gen)']],
+  ['webkit', 'iphone-se-landscape', devices['iPhone SE (3rd gen) landscape']],
+  ['webkit', 'iphone-15', devices['iPhone 15']],
+  ['webkit', 'iphone-15-landscape', devices['iPhone 15 landscape']],
+  ['webkit', 'ipad', devices['iPad (gen 11)']],
+  ['webkit', 'ipad-landscape', devices['iPad (gen 11) landscape']],
+  ['chromium', 'pixel-7', devices['Pixel 7']],
+  ['chromium', 'pixel-7-landscape', devices['Pixel 7 landscape']],
+  ['chromium', 'galaxy-tab-landscape', devices['Galaxy Tab S4 landscape']],
+  ['chromium', 'desktop-1280', desktop(1280, 800)],
+  ['chromium', 'desktop-1920', desktop(1920, 1080)],
+  ['webkit', 'desktop-1280', desktop(1280, 800)],
+  ['webkit', 'desktop-1920', desktop(1920, 1080)],
+];
 
 // WebKit runs where it is installed (CI); SITE_BROWSERS=chromium skips it locally.
 const browsers = (process.env.SITE_BROWSERS || 'chromium,webkit').split(',');
@@ -28,9 +36,7 @@ export default defineConfig({
   expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002, animations: 'disabled' } },
   use: { baseURL: 'http://127.0.0.1:4173' },
   webServer: { command: 'node tests/serve.mjs', url: 'http://127.0.0.1:4173', reuseExistingServer: !process.env.CI },
-  projects: browsers.flatMap((browserName) =>
-    Object.entries(sizes).map(([size, device]) => ({
-      name: `${browserName}-${size}`,
-      use: { ...device, browserName },
-    }))),
+  projects: targets
+    .filter(([browserName]) => browsers.includes(browserName))
+    .map(([browserName, size, device]) => ({ name: `${browserName}-${size}`, use: { ...device, browserName } })),
 });

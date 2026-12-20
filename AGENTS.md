@@ -52,8 +52,9 @@ how the dashboard renders is done when all of these hold:
 
 - **Site tests pass.** `cargo build && node scripts/build-site.mjs`, then in `site/`:
   `npm ci && npx playwright test` (add `SITE_BROWSERS=chromium` where WebKit isn't
-  installed; CI runs both). They cover iPhone SE and iPhone 15 in both orientations,
-  iPad both ways, and 1280 and 1920 desktops: no sideways page scroll, every frame
+  installed; CI runs both). They cover iPhone SE, iPhone 15 and iPad in both
+  orientations (WebKit, as on the real devices), a Pixel 7 both ways and a Galaxy Tab
+  (Chromium), and 1280 and 1920 desktops in both engines: no sideways page scroll, every frame
   fits its box at 6.5px or more, the tour works by click and arrow keys, copy
   buttons, links, no console errors, and no serious axe accessibility findings.
 - **Lighthouse budgets hold.** `npx lhci autorun` in `site/`: performance 0.9+,

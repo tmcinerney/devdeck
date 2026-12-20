@@ -54,7 +54,7 @@ test('every dashboard frame fits its box at a legible size', async ({ page }) =>
         for (let i = 0; i < n.length; i++) {
           range.setStart(n, i); range.setEnd(n, i + 1);
           const w = range.getBoundingClientRect().width;
-          if (n.data[i] !== '\n' && Math.abs(w - cell) > cell * 0.05) odd.set(n.data[i], `${(w / cell).toFixed(2)} cells`);
+          if (n.data[i] !== '\n' && Math.abs(w - cell) > cell * 0.02) odd.set(n.data[i], `${(w / cell).toFixed(2)} cells`);
         }
       }
       return [...odd].map(([c, w]) => `${c} U+${c.codePointAt(0).toString(16)} ${w}`).join(', ');
@@ -122,7 +122,7 @@ for (const colorScheme of ['light', 'dark']) {
 }
 
 test('links go somewhere', async ({ page, request }, info) => {
-  test.skip(!info.project.name.endsWith('desktop-1280'), 'once per browser is enough');
+  test.skip(!info.project.name.endsWith('desktop-1280'), 'once per engine is enough');
   await open(page);
   const hrefs = await page.locator('a[href]').evaluateAll((as) => as.map((a) => a.getAttribute('href')));
   for (const href of new Set(hrefs)) {
