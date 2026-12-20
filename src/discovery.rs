@@ -94,6 +94,13 @@ impl Stack {
         } else {
             self.worktree.as_deref().unwrap_or(&self.root)
         };
+        // A stack nested deeper in a repo (`stacks/web`) is named by its own folder.
+        let nested = self
+            .worktree
+            .as_ref()
+            .and_then(|wt| self.root.strip_prefix(wt).ok())
+            .is_some_and(|rel| rel.components().count() > 1);
+        let base = if nested { &self.root } else { base };
         base.file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| base.display().to_string())
@@ -103,17 +110,28 @@ impl Stack {
     pub fn subdir(&self) -> Option<String> {
         let wt = self.worktree.as_ref()?;
         let rel = self.root.strip_prefix(wt).ok()?;
+        if rel.components().count() > 1 {
+            return None; // a nested stack is already named by its own folder
+        }
         let rel = rel.display().to_string();
         (!rel.is_empty() && rel != self.name()).then_some(rel)
     }
 
+    /// Ready processes, out of those that have been started. A process that was never
+    /// started (an optional one, `start.enable = false`) doesn't count against the stack.
     pub fn ready_count(&self) -> (usize, usize) {
-        let ready = self
+        let started = self
             .processes
             .iter()
-            .filter(|p| p.phase == protocol::Phase::Ready)
-            .count();
-        (ready, self.processes.len())
+            .filter(|p| p.phase != protocol::Phase::NotStarted);
+        let (mut ready, mut total) = (0, 0);
+        for p in started {
+            total += 1;
+            if p.phase == protocol::Phase::Ready {
+                ready += 1;
+            }
+        }
+        (ready, total)
     }
 
     pub fn failed_count(&self) -> usize {
@@ -538,6 +556,19 @@ mod tests {
         assert_eq!(s.health(), Health::Ready);
         let s = stack("/a", vec![proc("a", Phase::Starting, None)]);
         assert_eq!(s.health(), Health::Partial);
+    }
+
+    #[test]
+    fn processes_never_started_dont_count() {
+        let s = stack(
+            "/a",
+            vec![
+                proc("web", Phase::Ready, None),
+                proc("admin", Phase::NotStarted, None),
+            ],
+        );
+        assert_eq!(s.ready_count(), (1, 1));
+        assert_eq!(s.health(), Health::Ready);
     }
 
     #[test]
