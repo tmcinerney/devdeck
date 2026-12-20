@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>devdeck: one terminal view of every running devenv stack</title>
+<meta name="claude:search" content="Product website for devdeck, a terminal dashboard for devenv. A dark page in terminal colours with a live tour of the dashboard rendered as text, install commands, the command line and how it works. Similar to a project landing page or open-source tool homepage.">
+<meta name="description" content="devdeck shows every running devenv stack on your machine in one terminal: processes, phases, ports and live logs, across projects and git worktrees. It reads devenv's own socket and runs nothing itself.">
+<meta property="og:title" content="devdeck">
+<meta property="og:description" content="One terminal view of every running devenv stack on a machine.">
+<meta name="theme-color" content="#11111b">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--crust:#11111b;--mantle:#181825;--base:#1e1e2e;--line:#313244;--ink:#cdd6f4;--dim:#a6adc8;--blue:#89b4fa;--green:#a6e3a1;--red:#f38ba8;--amber:#f9e2af;--mono:'JetBrains Mono','SF Mono',Menlo,monospace}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--base);color:var(--ink);font:16.5px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+a{color:var(--blue);text-underline-offset:3px}
+a:focus-visible,button:focus-visible{outline:2px solid var(--blue);outline-offset:3px;border-radius:4px}
+h1,h2,h3{font-family:'Inter Tight',Inter,sans-serif;line-height:1.08;margin:0;color:#fff;letter-spacing:-.01em}
+h1{font-size:clamp(34px,5.2vw,54px);font-weight:700;max-width:16ch}
+h2{font-size:clamp(26px,3.4vw,36px);font-weight:700;max-width:22ch}
+h3{font-size:18px;font-weight:600;line-height:1.3}
+p{margin:0}
+code,pre{font-family:var(--mono)}
+code{font-size:.9em;color:var(--ink);background:var(--line);padding:.1em .35em;border-radius:4px;overflow-wrap:anywhere}
+.wrap{max-width:1240px;margin:0 auto;padding:0 clamp(16px,4vw,40px)}
+section{padding:clamp(56px,8vw,104px) 0}
+.lead{font-size:clamp(17px,1.6vw,19px);color:var(--dim);max-width:60ch}
+
+/* header */
+header{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--crust) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+header .wrap{display:flex;align-items:center;gap:24px;height:60px}
+.mark{display:flex;align-items:center;gap:10px;color:#fff;text-decoration:none;font:700 17px var(--mono)}
+.mark span{background:var(--blue);color:var(--base);padding:2px 7px;border-radius:3px}
+nav{margin-left:auto;display:flex;gap:22px;font-size:15px}
+nav a{color:var(--dim);text-decoration:none}
+nav a:hover{color:#fff}
+@media(max-width:640px){nav a:not(:last-child){display:none}}
+
+/* hero */
+.hero{background:var(--crust);padding-top:clamp(48px,7vw,88px);padding-bottom:clamp(40px,6vw,72px)}
+.hero .top{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:clamp(24px,5vw,64px);align-items:end;margin-bottom:clamp(32px,5vw,56px)}
+.hero .lead{margin-top:20px}
+@media(max-width:860px){.hero .top{grid-template-columns:minmax(0,1fr)}}
+.install{display:flex;flex-direction:column;gap:12px}
+.cmd{display:flex;align-items:center;gap:12px;background:var(--base);border:1px solid var(--line);border-radius:8px;padding:6px 6px 6px 16px;font:15px var(--mono)}
+.cmd pre{margin:0;flex:1;overflow-x:auto;white-space:pre}
+.cmd pre::before{content:'$ ';color:#6c7086}
+.copy{flex:none;min-height:40px;padding:0 14px;border-radius:6px;border:1px solid var(--line);background:var(--mantle);color:var(--dim);font:14px Inter,sans-serif;cursor:pointer}
+.copy:hover{color:#fff;border-color:#45475a}
+.meta{font-size:14px;color:#7f849c}
+
+/* terminal window */
+.win{border-radius:12px;overflow:hidden;border:1px solid #45475a;box-shadow:0 30px 80px rgba(0,0,0,.55);background:var(--base);container-type:inline-size}
+.bar{height:34px;background:var(--mantle);display:flex;align-items:center;gap:8px;padding:0 14px;position:relative}
+.bar i{width:12px;height:12px;border-radius:50%;background:#45475a}
+.bar b{position:absolute;inset:0;display:grid;place-items:center;font:500 13px Inter,sans-serif;color:#7f849c}
+pre.term{margin:0;padding:1.2cqi 1.4cqi;color:var(--ink);background:var(--base);font:400 calc(97cqi / 124 / .6) / 1.3 var(--mono);white-space:pre;overflow:hidden}
+pre.term[hidden]{display:none}
+
+/* tour */
+.tour figcaption{display:flex;align-items:center;gap:16px;margin-top:18px;flex-wrap:wrap}
+.tour .say{flex:1 1 320px;color:var(--dim);font-size:16px;min-height:3.2em}
+.tour .say kbd{font:700 14px var(--mono);color:var(--base);background:var(--blue);padding:1px 6px;border-radius:3px}
+.steps{display:flex;gap:8px;align-items:center}
+.steps button{min-width:44px;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--mantle);color:var(--ink);font:15px Inter,sans-serif;cursor:pointer}
+.steps button:hover{border-color:#45475a;color:#fff}
+.dots{display:flex;gap:6px;margin:0 6px}
+.dots i{width:7px;height:7px;border-radius:50%;background:#45475a}
+.dots i.on{background:var(--blue)}
+
+/* the point */
+.point{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(32px,6vw,88px);align-items:start}
+@media(max-width:860px){.point{grid-template-columns:minmax(0,1fr)}}
+.point .lead{margin-top:20px}
+.facts{display:grid;gap:0;border-top:1px solid var(--line)}
+.facts div{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr);gap:8px 24px;padding:20px 0;border-bottom:1px solid var(--line)}
+.facts h3{color:#fff}
+.facts p{color:var(--dim)}
+@media(max-width:560px){.facts div{grid-template-columns:minmax(0,1fr)}}
+
+/* failure */
+.fail{background:var(--mantle)}
+.fail .grid{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.6fr);gap:clamp(28px,5vw,64px);align-items:center}
+@media(max-width:960px){.fail .grid{grid-template-columns:minmax(0,1fr)}}
+.fail .lead{margin-top:18px}
+.legend{margin-top:26px;display:grid;gap:10px;font-size:15px;color:var(--dim)}
+.legend span{font:700 15px var(--mono);display:inline-block;width:1.6em}
+
+/* cli */
+.cli{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(28px,5vw,64px)}
+@media(max-width:900px){.cli{grid-template-columns:minmax(0,1fr)}}
+.cli .lead{margin-top:18px;margin-bottom:28px}
+.code{background:var(--crust);border:1px solid var(--line);border-radius:10px;padding:18px 20px;font:14px/1.75 var(--mono);overflow-x:auto;margin:0;color:var(--ink)}
+.code .c{color:#7f849c}
+table{width:100%;border-collapse:collapse;font-size:15px}
+td{padding:11px 0;border-bottom:1px solid var(--line);vertical-align:top}
+td:first-child{white-space:nowrap;padding-right:20px;font:14px var(--mono);color:#fff}
+td:last-child{color:var(--dim)}
+.agents{margin-top:36px;padding:22px 24px;border-radius:10px;background:var(--mantle);border:1px solid var(--line)}
+.agents p{color:var(--dim);margin-top:8px}
+
+/* install */
+.inst{background:var(--crust)}
+.cols{display:grid;margin-top:28px;border-top:1px solid var(--line)}
+.cols>div{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1.2fr) minmax(0,1fr);gap:10px 28px;align-items:center;padding:20px 0;border-bottom:1px solid var(--line)}
+@media(max-width:900px){.cols>div{grid-template-columns:minmax(0,1fr)}}
+.cols p{color:var(--dim);font-size:15px}
+.need{margin-top:40px;color:var(--dim);max-width:72ch}
+
+
+footer{background:var(--crust);border-top:1px solid var(--line);padding:32px 0;color:#7f849c;font-size:14px}
+footer .wrap{display:flex;gap:24px;flex-wrap:wrap;justify-content:space-between}
+footer a{color:var(--dim)}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <a class="mark" href="#"><span>devdeck</span></a>
+    <nav>
+      <a href="#how">How it works</a>
+      <a href="#cli">Command line</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/tmcinerney/devdeck">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+<section class="hero">
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <h1>Every running devenv stack, in one terminal.</h1>
+        <p class="lead">devenv runs a stack per folder. With a few projects, a few git worktrees and a shared database, that is a lot of tabs. devdeck finds every stack on the machine and shows their processes, ports and logs side by side. It starts nothing of its own.</p>
+      </div>
+      <div class="install">
+        <div class="cmd"><pre>brew install tmcinerney/tap/devdeck</pre><button class="copy" type="button">Copy</button></div>
+        <div class="cmd"><pre>nix run github:tmcinerney/devdeck</pre><button class="copy" type="button">Copy</button></div>
+        <p class="meta">Version {{version}} · macOS and Linux · MIT · needs devenv 2.4+</p>
+      </div>
+    </div>
+
+    <figure class="tour" style="margin:0" aria-label="A tour of the dashboard">
+      <div class="win">
+        <div class="bar"><i></i><i></i><i></i><b>devdeck</b></div>
+        <pre class="term" data-size="124x26" data-keys="" data-say="Every running stack on the machine: three worktrees of one project, another project, and a shared &lt;code&gt;services&lt;/code&gt; stack pinned at the top. Each process shows its phase, restarts and ports, with an HTTP check on the ports that serve pages."></pre>
+        <pre class="term" hidden data-size="124x26" data-keys="A" data-say="&lt;kbd&gt;A&lt;/kbd&gt; interleaves every process in the stack, like &lt;code&gt;docker compose logs&lt;/code&gt;."></pre>
+        <pre class="term" hidden data-size="124x26" data-keys="A]" data-say="&lt;kbd&gt;]&lt;/kbd&gt; moves to the next stack. This worktree's worker gave up after five restarts, so the stack is marked ✕ and the traceback is right there."></pre>
+        <pre class="term" hidden data-size="124x26" data-keys="]\n\n" data-say="&lt;kbd&gt;Enter&lt;/kbd&gt; drills in: stack, process, its logs, then full screen."></pre>
+        <pre class="term" hidden data-size="124x26" data-keys="]\n\nkkkVjj" data-say="&lt;kbd&gt;V&lt;/kbd&gt; selects whole log lines and &lt;kbd&gt;y&lt;/kbd&gt; copies them, without the borders of the other panes."></pre>
+        <pre class="term" hidden data-size="124x26" data-keys="?" data-say="&lt;kbd&gt;?&lt;/kbd&gt; lists every key. Vim motions, arrow keys and the mouse all work."></pre>
+      </div>
+      <figcaption>
+        <p class="say" aria-live="polite"></p>
+        <div class="steps">
+          <button type="button" id="prev" aria-label="Previous">←</button>
+          <div class="dots" aria-hidden="true"></div>
+          <button type="button" id="next" aria-label="Next">→</button>
+        </div>
+      </figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap point">
+    <div>
+      <h2>A view over devenv, not another process manager.</h2>
+      <p class="lead">devenv 2.4's native process manager opens a control socket for every stack it runs. devdeck reads those sockets. Your stacks stay defined in <code>devenv.nix</code> and started with <code>devenv up</code>; quit devdeck and they keep running.</p>
+    </div>
+    <div class="facts">
+      <div><h3>Finds stacks on its own</h3><p>Every live socket under <code>/tmp/devenv-*</code>, with the folder, worktree and branch it belongs to. Stopped worktrees of the same repos can be listed and started.</p></div>
+      <div><h3>No daemon, no state</h3><p>Nothing to set up and nothing left running. A config file is optional.</p></div>
+      <div><h3>Acts through devenv</h3><p>Restart, stop and start go to the stack's own socket; whole stacks go up and down through the devenv CLI.</p></div>
+      <div><h3>Shared stacks stay put</h3><p>Pin a common Postgres or tracing stack: it always shows, and stopping the others never touches it.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="fail">
+  <div class="wrap grid">
+    <div>
+      <h2>When something breaks, you see where.</h2>
+      <p class="lead">Health comes from each process's phase, not from guessing at log lines, so a database that writes everything to stderr doesn't turn the screen red.</p>
+      <div class="legend">
+        <div><span style="color:var(--green)">●</span>every started process is ready</div>
+        <div><span style="color:var(--amber)">◐</span>something is still starting or waiting</div>
+        <div><span style="color:var(--red)">✕</span>a process exited, gave up, or the manager is hung</div>
+        <div><span style="color:#7f849c">○</span>stopped</div>
+      </div>
+    </div>
+    <div class="win">
+      <div class="bar"><i></i><i></i><i></i><b>devdeck</b></div>
+      <pre class="term" data-size="124x22" data-keys="]"></pre>
+    </div>
+  </div>
+</section>
+
+<section id="cli">
+  <div class="wrap cli">
+    <div>
+      <h2>A command line for scripts and agents.</h2>
+      <p class="lead">The same view, one command at a time. It follows Docker Compose: a stack is a project, a process is a service. Every listing takes <code>--json</code>, and a failed action exits non-zero.</p>
+      <table>
+        <tr><td>devdeck ls</td><td>Stacks and their state</td></tr>
+        <tr><td>devdeck ps</td><td>Processes with phase, restarts and ports</td></tr>
+        <tr><td>devdeck logs</td><td>Recent output, grep-like filters, <code>-f</code> to follow</td></tr>
+        <tr><td>devdeck wait</td><td>Block until a stack settles; exit 1 if anything gave up</td></tr>
+        <tr><td>devdeck up / down</td><td>Start or shut down whole stacks</td></tr>
+        <tr><td>devdeck port</td><td>Print a process's port</td></tr>
+        <tr><td>devdeck events</td><td>Stream phase changes from every stack</td></tr>
+      </table>
+    </div>
+    <div>
+<pre class="code"><span class="c"># start a worktree's stack and block until it's ready</span>
+devdeck up shop/api:main --wait
+
+<span class="c"># the only stack with a process called "server"</span>
+curl "localhost:$(devdeck port server)/health"
+
+<span class="c"># search one stack's logs, grep-style</span>
+devdeck logs --stack login -g 'error|traceback' -i -C 3
+
+<span class="c"># anything that gave up, anywhere</span>
+devdeck ps --json | jq '.[] | select(.phase == "gave_up")'</pre>
+      <div class="agents">
+        <h3>For coding agents</h3>
+        <p><code>devdeck skill</code> prints a SKILL.md generated from the same definitions that parse the command line, so it can't drift from the binary. <code>devdeck skill --install ~/.claude/skills</code> adds a stub that always reads the installed version.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="install" class="inst">
+  <div class="wrap">
+    <h2>Install</h2>
+    <div class="cols">
+      <div>
+        <h3>Homebrew</h3>
+        <div class="cmd"><pre>brew install tmcinerney/tap/devdeck</pre><button class="copy" type="button">Copy</button></div>
+        <p>Prebuilt; signed and notarized on macOS.</p>
+      </div>
+      <div>
+        <h3>Nix</h3>
+        <div class="cmd"><pre>nix profile install github:tmcinerney/devdeck</pre><button class="copy" type="button">Copy</button></div>
+        <p>The release binary, with a Cachix cache for builds from <code>main</code>. <code>#from-source</code> compiles it instead.</p>
+      </div>
+      <div>
+        <h3>Home Manager</h3>
+        <div class="cmd"><pre>programs.devdeck.enable = true;</pre><button class="copy" type="button">Copy</button></div>
+        <p>Import <code>homeManagerModules.default</code> from the flake. Settings are typed options, checked at build time.</p>
+      </div>
+    </div>
+    <p class="need">devdeck needs devenv 2.4 or later with its native process manager: <code>process.manager.implementation = "native";</code> in <code>devenv.nix</code>. It runs in any terminal, a narrow split, tmux, or over <code>ssh</code>. The socket protocol is internal to devenv, so a devenv upgrade can change it; when that happens, <code>devdeck ls</code> shows the error on the affected stack.</p>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>devdeck {{version}} · MIT licensed · not affiliated with devenv or Cachix</span>
+    <span><a href="https://github.com/tmcinerney/devdeck">Source</a> · <a href="https://github.com/tmcinerney/devdeck/blob/main/README.md">Docs</a> · <a href="https://github.com/tmcinerney/devdeck/releases">Releases</a> · <a href="https://devenv.sh">devenv.sh</a></span>
+  </div>
+</footer>
+
+<script>
+{
+  for (const b of document.querySelectorAll('.copy')) b.addEventListener('click', async () => {
+    const text = b.previousElementSibling.textContent;
+    try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; }
+    catch { b.textContent = 'Select it'; }
+    setTimeout(() => (b.textContent = 'Copy'), 1500);
+  });
+
+  const frames = [...document.querySelectorAll('.tour pre.term')];
+  const say = document.querySelector('.tour .say');
+  const dots = document.querySelector('.tour .dots');
+  dots.innerHTML = frames.map(() => '<i></i>').join('');
+  let at = 0, timer = null;
+  const show = (n) => {
+    at = (n + frames.length) % frames.length;
+    frames.forEach((f, i) => (f.hidden = i !== at));
+    [...dots.children].forEach((d, i) => d.classList.toggle('on', i === at));
+    say.innerHTML = frames[at].dataset.say;
+  };
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const play = () => { if (!still) timer = setInterval(() => show(at + 1), 5200); };
+  const step = (d) => { clearInterval(timer); show(at + d); };
+  document.getElementById('prev').addEventListener('click', () => step(-1));
+  document.getElementById('next').addEventListener('click', () => step(1));
+  document.querySelector('.tour').addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft') step(-1);
+    if (e.key === 'ArrowRight') step(1);
+  });
+  show(0);
+  play();
+}
+</script>
+</body>
+</html>
