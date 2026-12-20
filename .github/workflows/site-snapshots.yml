@@ -1,0 +1,39 @@
+name: Site snapshots
+
+# Run by hand when a change is meant to alter how the site looks. It re-records every
+# pixel snapshot with Site tests and pushes them to the site-snapshots branch. Look at
+# each image there, then merge the branch into main.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  test:
+    uses: ./.github/workflows/site-test.yml
+    with:
+      update-snapshots: true
+    permissions:
+      contents: read
+
+  push:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rm -rf site/tests/__screenshots__
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site-snapshots
+          path: site/tests/__screenshots__
+      - name: Push the snapshots for review
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c site-snapshots
+          git add -A site/tests/__screenshots__
+          git commit -m "test(site): re-record pixel snapshots" || exit 0
+          git push --force origin site-snapshots
