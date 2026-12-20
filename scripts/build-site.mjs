@@ -5,7 +5,9 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 
-const bin = process.argv[2] || 'target/debug/devdeck';
+// --inline embeds the fonts as data URIs, for a single-file preview.
+const inline = process.argv.includes('--inline');
+const bin = process.argv.slice(2).find((a) => !a.startsWith('--')) || 'target/debug/devdeck';
 const version = fs.readFileSync('Cargo.toml', 'utf8').match(/^version = "(.+)"/m)[1];
 const unescape = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
@@ -18,6 +20,8 @@ html = html.replace(/<pre class="term"([^>]*)><\/pre>/g, (whole, attrs) => {
   const frame = execFileSync(bin, args, { encoding: 'utf8' }).replace(/\n$/, '');
   return `<pre class="term"${attrs}>${frame}</pre>`;
 });
+
+if (inline) html = html.replace(/url\((fonts\/[^)]+\.woff2)\)/g, (_, f) => `url(data:font/woff2;base64,${fs.readFileSync(`site/${f}`).toString('base64')})`);
 
 fs.rmSync('site/dist', { recursive: true, force: true });
 fs.mkdirSync('site/dist');
