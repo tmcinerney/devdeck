@@ -3,7 +3,7 @@
 //   `devdeck snapshot --demo --html`: the real renderer over made-up stacks, as text, so
 //   the pictures change when the UI does. data-narrow="WxH" adds a second frame at that
 //   size for phones.
-// - <!-- changelog --> becomes the newest releases from CHANGELOG.md.
+// - <!-- changelog --> becomes the latest release's highlights from CHANGELOG.md.
 // Usage: node scripts/build-site.mjs [--inline] [BIN]
 //   --inline embeds the fonts as data URIs, for a single-file preview.
 import { execFileSync } from 'node:child_process';
@@ -21,29 +21,35 @@ const frame = (size, keys) => {
   return execFileSync(bin, args, { encoding: 'utf8' }).replace(/\n$/, '');
 };
 
-// The newest releases from Release Please's CHANGELOG.md, without commit links.
-function changelog(count = 3) {
-  const releases = fs.readFileSync('CHANGELOG.md', 'utf8').split(/^## /m).slice(1, count + 1);
-  return '<ol>' + releases.map((r) => {
-    const [head, ...rest] = r.split('\n');
-    // `[0.4.0](compare-url) (date)`, or `0.1.0 (date)` for a first release.
-    const m = head.match(/^\[(.+?)\]\((.+?)\) \((.+?)\)/) || head.match(/^(\S+)() \((.+?)\)/);
-    if (!m) throw new Error(`CHANGELOG.md: can't read the release heading "${head}"`);
-    const [, ver, url, date] = m;
-    const items = [];
-    let group = '';
-    for (const line of rest) {
-      const h = line.match(/^### (.+)/);
-      if (h) group = h[1];
-      const m = line.match(/^\* (.+)/);
-      if (m && /Features|Bug fixes|Performance|BREAKING/.test(group)) {
-        const text = (/BREAKING/.test(group) ? 'Breaking: ' : '') + m[1].replace(/ \(\[[0-9a-f]{7}\]\([^)]*\)\)/g, '').replace(/ \(\[#(\d+)\]\([^)]*\)\)/g, '').replace(/\*\*(.+?):\*\*/, '$1:');
-        items.push(`<li>${escape(text)}</li>`);
-      }
-    }
-    const title = url ? `<a href="${escape(url)}">${escape(ver)}</a>` : escape(ver);
-    return `<li><h3>${title}<small>${escape(date)}</small></h3><ul>${items.join('') || '<li>Maintenance only.</li>'}</ul></li>`;
-  }).join('') + '</ol>';
+// The latest release from Release Please's CHANGELOG.md: its headline features
+// (at most 5) and any breaking changes, then a count of the fixes. The full list
+// stays on GitHub.
+function changelog() {
+  const latest = fs.readFileSync('CHANGELOG.md', 'utf8').split(/^## /m)[1];
+  if (!latest) throw new Error('CHANGELOG.md has no release');
+  const [head, ...rest] = latest.split('\n');
+  // `[0.4.0](compare-url) (date)`, or `0.1.0 (date)` for a first release.
+  const m = head.match(/^\[(.+?)\]\((.+?)\) \((.+?)\)/) || head.match(/^(\S+)() \((.+?)\)/);
+  if (!m) throw new Error(`CHANGELOG.md: can't read the release heading "${head}"`);
+  const [, ver, url, date] = m;
+  const groups = {};
+  let group = '';
+  for (const line of rest) {
+    const h = line.match(/^### (.+)/);
+    if (h) group = h[1];
+    const item = line.match(/^\* (.+)/);
+    if (item && group) (groups[group] ||= []).push(item[1]
+      .replace(/ \(\[[0-9a-f]{7}\]\([^)]*\)\)/g, '').replace(/ \(\[#(\d+)\]\([^)]*\)\)/g, '').replace(/\*\*(.+?):\*\*/, '$1:'));
+  }
+  const pick = (re) => Object.keys(groups).filter((g) => re.test(g)).flatMap((g) => groups[g]);
+  const items = [...pick(/BREAKING/).map((t) => 'Breaking: ' + t), ...pick(/Features/).slice(0, 5)];
+  const fixes = pick(/Bug fixes|Performance/).length;
+  const more = Math.max(0, pick(/Features/).length - 5);
+  const tail = [more && `${more} more feature${more > 1 ? 's' : ''}`, fixes && `${fixes} fix${fixes > 1 ? 'es' : ''}`].filter(Boolean);
+  if (tail.length) items.push(`Plus ${tail.join(' and ')}.`);
+  const release = `https://github.com/tmcinerney/devdeck/releases/tag/v${ver}`;
+  return `<h3><a href="${escape(release)}">${escape(ver)}</a><small>${escape(date)}</small></h3>`
+    + `<ul>${items.map((t) => `<li>${escape(t).replace(/`([^`]+)`/g, "<code>$1</code>")}</li>`).join('') || '<li>Maintenance only.</li>'}</ul>`;
 }
 
 let html = fs.readFileSync('site/index.html', 'utf8');
