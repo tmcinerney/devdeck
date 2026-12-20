@@ -25,4 +25,4 @@ expression: "frame(&demo(), 80, 24)"
 │                                                                              │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- h/l pane  [ ] stack  r restart  x stop others  o open  ? more
+ r restart  s stop  o open  y copy URL  a attach  enter logs  ? help  q quit

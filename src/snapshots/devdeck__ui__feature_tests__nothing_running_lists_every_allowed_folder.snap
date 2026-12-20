@@ -33,4 +33,4 @@ expression: "frame(&launcher(), W, H)"
 │                                  ││                                                                                  │
 │                                  ││                                                                                  │
 └──────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────────┘
- r restart  s stop  S start  R restart all  x stop others  o open  / filter  f full logs  A all logs  Y copy logs  c cle
+ S start stack  enter logs  x stop others  ? help  q quit

@@ -252,9 +252,23 @@ pub fn open_url(url: &str) -> Result<String> {
     Ok(format!("opened {url}"))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What tests copied, kept here instead of the real clipboard.
+    pub static COPIED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Put text on the clipboard: pbcopy on the Mac itself, OSC 52 (the terminal's own
-/// clipboard escape) over SSH or elsewhere.
+/// clipboard escape) over SSH or elsewhere. Tests keep it in `COPIED` instead.
 pub fn copy(text: &str) {
+    #[cfg(test)]
+    COPIED.with(|c| *c.borrow_mut() = Some(text.to_string()));
+    #[cfg(not(test))]
+    copy_to_clipboard(text);
+}
+
+#[cfg(not(test))]
+fn copy_to_clipboard(text: &str) {
     if cfg!(target_os = "macos") && std::env::var_os("SSH_CONNECTION").is_none() {
         use std::io::Write;
         if let Ok(mut child) = Command::new("pbcopy").stdin(Stdio::piped()).spawn() {

@@ -23,7 +23,8 @@ expression: "frame(&app, W, 50)"
 │                   │ x                     stop all other stacks (pinned stacks keep running)     │                   │
 │                   │ D                     devenv processes down; SIGTERM if hung or folder gone  │                   │
 │                   │ o / y                 open / copy the process's URL                          │                   │
-│                   │ y / Y in the logs     copy the lines on screen / every filtered line         │                   │
+│                   │ y in the logs         copy the selection, else the highlighted line, else the│                   │
+│                   │ Y in the logs         copy every line that passes the filter                 │                   │
 │                   │ drag in the logs      select whole lines and copy them                       │                   │
 │                   │ w                     wrap long log lines on or off                          │                   │
 │                   │ c                     clear the logs pane: the process, or the stack with A (│                   │
@@ -49,6 +50,5 @@ expression: "frame(&app, W, 50)"
 │                                  ││                                                                                  │
 │                                  ││                                                                                  │
 │                                  ││                                                                                  │
-│                                  ││                                                                                  │
 └──────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────────┘
- r restart  s stop  S start  R restart all  x stop others  o open  / filter  f full logs  A all logs  Y copy logs  c cle
+ any key close

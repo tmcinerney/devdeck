@@ -634,6 +634,70 @@ fn spawn_attach(
     });
 }
 
+/// The footer: hints from the left, dropping whole hints from the end to fit, then
+/// "? help  q quit", which always stay. A status message sits at the right edge instead
+/// of over the hints, and takes room from them first.
+fn footer_line<'a>(
+    hints: &[(&'static str, String)],
+    tail: bool,
+    status: Option<(&'a str, bool)>,
+    width: usize,
+    t: &Theme,
+) -> Line<'a> {
+    let w = |k: &str, v: &str| k.chars().count() + 1 + v.chars().count() + 2;
+    let tail: &[(&str, &str)] = if tail {
+        &[("?", "help"), ("q", "quit")]
+    } else {
+        &[]
+    };
+    let tail_w: usize = tail.iter().map(|(k, v)| w(k, v)).sum();
+    let status_w = status.map_or(0, |(s, _)| s.chars().count() + 1);
+    let mut room = width.saturating_sub(1 + tail_w + status_w);
+    let mut spans = vec![Span::raw(" ")];
+    let push = |spans: &mut Vec<Span<'a>>, k: &str, v: &str| {
+        spans.push(Span::styled(k.to_string(), t.bold(t.focus)));
+        spans.push(Span::styled(format!(" {v}  "), t.muted()));
+    };
+    for (k, v) in hints {
+        if w(k, v) > room {
+            break;
+        }
+        room -= w(k, v);
+        push(&mut spans, k, v);
+    }
+    for (k, v) in tail {
+        push(&mut spans, k, v);
+    }
+    if let Some((text, err)) = status {
+        let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+        let left = width.saturating_sub(used);
+        let text: String = if text.chars().count() + 1 > left {
+            let keep = left.saturating_sub(2);
+            text.chars().take(keep).collect::<String>() + "…"
+        } else {
+            text.to_string()
+        };
+        let pad = width.saturating_sub(used + text.chars().count() + 1);
+        spans.push(Span::raw(" ".repeat(pad)));
+        let style = if err {
+            t.fg(t.error)
+        } else {
+            t.fg(t.attention)
+        };
+        spans.push(Span::styled(text, style));
+    }
+    Line::from(spans)
+}
+
+/// "1 line", "12 lines", "1,834 lines".
+fn plural(n: usize, word: &str) -> String {
+    if n == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{} {word}s", thousands(n))
+    }
+}
+
 /// 1834 -> "1,834".
 fn thousands(n: usize) -> String {
     let digits = n.to_string();
@@ -1124,6 +1188,12 @@ impl App {
             return None;
         }
         self.pending_g = false;
+        if let KeyCode::Char(c) = key.code
+            && let Some(why) = self.blocked(c)
+        {
+            self.set_status(why, true);
+            return None;
+        }
         match key.code {
             KeyCode::Char('q') => return Some(Exit::Quit),
             KeyCode::Esc => {
@@ -1689,7 +1759,7 @@ impl App {
         }
         actions::copy(&(lines.join("\n") + "\n"));
         self.anchor = None;
-        self.set_status(format!("copied {} log lines", lines.len()), false);
+        self.set_status(format!("copied {}", plural(lines.len(), "line")), false);
     }
 
     /// Clear the logs pane, like a terminal's clear: the selected process, or every process
@@ -1752,7 +1822,7 @@ impl App {
         };
         let lines = self.shown_logs.borrow()[first..=last].to_vec();
         actions::copy(&(lines.join("\n") + "\n"));
-        self.set_status(format!("copied {} log lines", lines.len()), false);
+        self.set_status(format!("copied {}", plural(lines.len(), "line")), false);
     }
 
     /// Copy log lines: what the pane shows, or (all) every line that passes the filter.
@@ -1773,7 +1843,15 @@ impl App {
             return self.set_status("no log lines to copy", true);
         }
         actions::copy(&(lines.join("\n") + "\n"));
-        self.set_status(format!("copied {} log lines", lines.len()), false);
+        let what = if all {
+            "every line that passes the filter"
+        } else {
+            "the lines on screen"
+        };
+        self.set_status(
+            format!("copied {}: {what}", plural(lines.len(), "line")),
+            false,
+        );
     }
 
     fn proc_wait(&mut self) {
@@ -1826,6 +1904,188 @@ impl App {
                 Err(e) => self.set_status(e.to_string(), true),
             }
         }
+    }
+
+    // ---- what each key can do now -------------------------------------------------
+
+    /// Why an action key can't act on the current selection, or `None` when it can.
+    /// The footer leaves out every key this blocks, and pressing one shows the reason,
+    /// so the two never disagree.
+    fn blocked(&self, key: char) -> Option<String> {
+        let in_logs = self.focus == Focus::Logs || self.logs_full;
+        let stack = self.stack();
+        let proc_ = self.proc();
+        let needs_stack = || -> Option<String> {
+            let s = stack?;
+            if !s.live {
+                Some(format!("{} is stopped. S starts it.", s.name()))
+            } else if s.unresponsive {
+                Some(format!(
+                    "{}'s manager isn't answering. D ends it.",
+                    s.name()
+                ))
+            } else {
+                None
+            }
+        };
+        let needs_proc = || -> Option<String> {
+            needs_stack().or_else(|| proc_.is_none().then(|| "no process selected".into()))
+        };
+        let running = |p: &ProcessInfo| {
+            !matches!(
+                p.phase,
+                Phase::NotStarted | Phase::Stopped | Phase::Exited | Phase::GaveUp
+            )
+        };
+        let has_url = || -> Option<String> {
+            needs_proc().or_else(|| {
+                let p = proc_?;
+                if p.ports.is_empty() {
+                    Some(format!("{} has no port to open.", p.name))
+                } else if !running(p) {
+                    Some(format!("{} isn't running. S starts it.", p.name))
+                } else {
+                    None
+                }
+            })
+        };
+        stack?;
+        match key {
+            'r' => needs_proc(),
+            's' => needs_proc().or_else(|| {
+                let p = proc_?;
+                (!running(p)).then(|| format!("{} is already stopped.", p.name))
+            }),
+            'S' if stack.is_some_and(|s| !s.live) => None,
+            'S' => needs_proc().or_else(|| {
+                let p = proc_?;
+                running(p).then(|| format!("{} is already running. r restarts it.", p.name))
+            }),
+            'R' => needs_stack(),
+            'a' => needs_stack(),
+            'D' => stack
+                .filter(|s| !s.live)
+                .map(|s| format!("{} is already stopped.", s.name())),
+            'o' | 'O' => has_url(),
+            'y' if !in_logs => has_url(),
+            _ => None,
+        }
+    }
+
+    /// What `y` and `Y` copy in the logs right now, for the footer and help.
+    fn copy_hints(&self) -> (String, String) {
+        let total = self.log_view().map_or(0, |(_, lines)| lines.len());
+        let y = match (self.cursor, self.anchor) {
+            (Some(c), Some(a)) => {
+                let (lo, hi) = (a.min(c), a.max(c));
+                let n = self
+                    .log_seqs()
+                    .iter()
+                    .filter(|s| (lo..=hi).contains(s))
+                    .count();
+                format!("copy {}", plural(n, "line"))
+            }
+            (Some(_), None) => "copy line".into(),
+            _ => "copy screen".into(),
+        };
+        (y, format!("copy all {}", thousands(total)))
+    }
+
+    /// The footer's key hints for the focused pane and state, most useful first. Only
+    /// keys that can act now are listed (see `blocked`). New keys append to their view.
+    fn hints(&self) -> Vec<(&'static str, String)> {
+        let mut h: Vec<(&'static str, String)> = Vec::new();
+        let mut add = |k: &'static str, label: &str| h.push((k, label.to_string()));
+        if self.confirm.is_some() {
+            add("y/enter", "confirm");
+            add("any key", "cancel");
+            return h;
+        }
+        if self.help {
+            add("any key", "close");
+            return h;
+        }
+        if self.typing.is_some() {
+            return h;
+        }
+        if self.mode == Mode::Picker {
+            add("enter", "attach");
+            add("j/k", "move");
+            add("S", "start");
+            add("t", "stopped stacks");
+        } else if self.focus == Focus::Logs || self.logs_full {
+            let (y, all) = self.copy_hints();
+            add(
+                "j/k",
+                if self.cursor.is_some() {
+                    "line"
+                } else {
+                    "pick line"
+                },
+            );
+            if self.cursor.is_some() {
+                add(
+                    "V",
+                    if self.anchor.is_some() {
+                        "end select"
+                    } else {
+                        "select"
+                    },
+                );
+            }
+            if self.log_view().is_some_and(|(_, l)| !l.is_empty()) {
+                add("y", &y);
+                add("Y", &all);
+            }
+            add("/", "filter");
+            add("E", "level");
+            add("L", "stream");
+            add(
+                "A",
+                if self.all_logs {
+                    "one process"
+                } else {
+                    "all processes"
+                },
+            );
+            add(
+                "f",
+                if self.logs_full {
+                    "panes"
+                } else {
+                    "full screen"
+                },
+            );
+            add("c", "clear");
+            add("w", "wrap");
+            add("h", "processes");
+        } else {
+            let procs = self.focus == Focus::Processes;
+            let stopped = self.stack().is_some_and(|s| !s.live);
+            if procs {
+                add("r", "restart");
+                add("s", "stop");
+            }
+            add("S", if stopped { "start stack" } else { "start" });
+            add("o", "open");
+            if procs {
+                add("y", "copy URL");
+            }
+            add("a", "attach");
+            add("enter", if procs { "logs" } else { "processes" });
+            if !procs {
+                add("/", "find");
+                add("[ ]", "stack");
+            }
+            add("R", "restart all");
+            add("x", "stop others");
+            add("D", "down");
+        }
+        h.retain(|(k, _)| {
+            let c = k.chars().next().unwrap_or(' ');
+            k.chars().count() != 1 || self.blocked(c).is_none()
+        });
+        h
     }
 
     // ---- drawing -----------------------------------------------------------------
@@ -1947,63 +2207,20 @@ impl App {
             );
             return;
         }
-        if let Some((at, text, err)) = &self.status
-            && at.elapsed() < Duration::from_secs(6)
-        {
-            let style = if *err {
-                t.fg(t.error)
-            } else {
-                t.fg(t.attention)
-            };
-            f.render_widget(Line::from(Span::styled(format!(" {text}"), style)), area);
-            return;
-        }
-        let keys: &[(&str, &str)] = match (self.mode, area.width) {
-            (Mode::Picker, _) => &[
-                ("enter", "attach"),
-                ("t", "stopped stacks"),
-                ("S", "start"),
-                ("j/k", "move"),
-                ("q", "quit"),
-            ],
-            (_, w) if w < NARROW => &[
-                ("h/l", "pane"),
-                ("[ ]", "stack"),
-                ("r", "restart"),
-                ("?", "more"),
-            ],
-            (_, w) if w < WIDE => &[
-                ("h/l", "pane"),
-                ("[ ]", "stack"),
-                ("r", "restart"),
-                ("x", "stop others"),
-                ("o", "open"),
-                ("?", "more"),
-            ],
-            _ => &[
-                ("r", "restart"),
-                ("s", "stop"),
-                ("S", "start"),
-                ("R", "restart all"),
-                ("x", "stop others"),
-                ("o", "open"),
-                ("/", "filter"),
-                ("f", "full logs"),
-                ("A", "all logs"),
-                ("Y", "copy logs"),
-                ("c", "clear"),
-                ("E", "errors"),
-                ("a", "attach"),
-                ("D", "down"),
-                ("q", "quit"),
-            ],
-        };
-        let mut spans = vec![Span::raw(" ")];
-        for (k, v) in keys {
-            spans.push(Span::styled(*k, t.bold(t.focus)));
-            spans.push(Span::styled(format!(" {v}  "), t.muted()));
-        }
-        f.render_widget(Line::from(spans), area);
+        let status = self
+            .status
+            .as_ref()
+            .filter(|(at, _, _)| at.elapsed() < Duration::from_secs(6))
+            .map(|(_, text, err)| (text.clone(), *err));
+        let overlay = self.help || self.confirm.is_some();
+        let line = footer_line(
+            &self.hints(),
+            !overlay,
+            status.as_ref().map(|(text, err)| (text.as_str(), *err)),
+            area.width as usize,
+            t,
+        );
+        f.render_widget(line, area);
     }
 
     fn draw_stacks(&self, f: &mut Frame, area: Rect, focused: bool) {
@@ -2726,9 +2943,10 @@ impl App {
             ("D", "devenv processes down; SIGTERM if hung or folder gone"),
             ("o / y", "open / copy the process's URL"),
             (
-                "y / Y in the logs",
-                "copy the lines on screen / every filtered line",
+                "y in the logs",
+                "copy the selection, else the highlighted line, else the screen",
             ),
+            ("Y in the logs", "copy every line that passes the filter"),
             ("drag in the logs", "select whole lines and copy them"),
             ("w", "wrap long log lines on or off"),
             (

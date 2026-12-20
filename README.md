@@ -170,7 +170,7 @@ Vim motions and arrow keys both work, and so does the mouse.
 | `E` | Minimum level: every line, warnings and errors, or errors only. A line's level comes from a JSON `level` field or the first level word in it (`ERROR`, `WARNING:`, `level=debug`); tracebacks and panics count as errors |
 | Log colours | Each line takes its level's colour on either stream: errors red, warnings amber, debug dimmed. JSON lines show as `LEVEL message  key=value`, without their timestamp |
 | `w` | Wrap long log lines (on by default) or cut them at the pane edge |
-| `y` / `Y` in the logs | Copy the lines on screen / every line that passes the filter |
+| `y` / `Y` in the logs | `y` copies the `V` selection, else the highlighted line, else the lines on screen; `Y` copies every line that passes the filter. The footer says which (`y copy line`, `y copy 12 lines`, `Y copy all 1,834`) and the status line how many were copied |
 | `m` | Mouse on or off. Off, the terminal selects text normally; on, hold Shift (Option in some terminals) to select |
 | `PgUp` `PgDn` | A screen up / down in the logs |
 | `/` | Filter the log (case-insensitive, matches highlighted); `Esc` clears. In the stack list, find a stack by name, branch or process; `n`/`N` jump to the next match |
@@ -181,6 +181,7 @@ Vim motions and arrow keys both work, and so does the mouse.
 | `t` | Show or hide stopped stacks (folders devenv is allowed in, other worktrees of the same repos), so `S` can start one. With nothing running they are always shown |
 | `a` | Open `devenv processes attach` for that stack; Ctrl-C there detaches and returns to the dashboard, leaving the processes running |
 | `?`, `q` | Help, quit (stacks keep running) |
+| Footer | Lists the keys for the focused pane that can act now, ending with `? help` and `q quit`. A key that can't act (`o` on a process with no port or that isn't running, `s` on a stopped one, `S` on a running one) is left out, and pressing it says why |
 | Mouse | Click a stack, tab, process or pane to select it; the wheel scrolls logs and moves through lists. Drag over log lines to copy them (whole lines, without the other panes). Hold Shift (Option in some terminals) for the terminal's own selection |
 
 ## How it works

@@ -176,14 +176,105 @@ fn help_overlay() {
     insta::assert_snapshot!(frame(&app, W, 50));
 }
 
+fn footer(app: &App, w: u16) -> String {
+    frame(app, w, H)
+        .lines()
+        .nth(H as usize - 1)
+        .unwrap()
+        .to_string()
+}
+
 #[test]
-fn footer_lists_clear_and_errors() {
-    let app = app_stack();
-    let text = frame(&app, 200, H);
-    let footer = text.lines().nth(H as usize - 1).unwrap();
-    for hint in ["c clear", "E errors", "a attach", "q quit"] {
-        assert!(footer.contains(hint), "footer lacks {hint:?}: {footer}");
+fn footer_follows_the_focused_pane_and_always_ends_with_help_and_quit() {
+    let mut app = app_stack();
+    for w in [80, 120, 200] {
+        for focus in [Focus::Stacks, Focus::Processes, Focus::Logs] {
+            app.focus = focus;
+            let f = footer(&app, w);
+            assert!(
+                f.trim_end().ends_with("? help  q quit"),
+                "{w} cols, {focus:?}: {f}"
+            );
+        }
     }
+    app.focus = Focus::Processes;
+    let f = footer(&app, 120);
+    assert!(f.contains("r restart") && f.contains("o open"), "{f}");
+    app.focus = Focus::Logs;
+    let f = footer(&app, 120);
+    for hint in ["y copy screen", "Y copy all 6", "/ filter", "E level"] {
+        assert!(f.contains(hint), "logs footer lacks {hint:?}: {f}");
+    }
+}
+
+#[test]
+fn keys_that_cannot_act_are_left_out_and_say_why_when_pressed() {
+    let mut app = app_stack();
+    app.focus = Focus::Processes;
+    // api is ready: S has nothing to start.
+    let f = footer(&app, 200);
+    assert!(!f.contains("S start") && f.contains("s stop"), "{f}");
+    keys(&mut app, "S");
+    assert!(footer(&app, 200).contains("api is already running. r restarts it."));
+
+    // docs has a port but was never started: no open, no stop, S starts it.
+    keys(&mut app, "jj");
+    let f = footer(&app, 200);
+    assert!(f.contains("S start"), "{f}");
+    assert!(!f.contains("o open") && !f.contains("s stop"), "{f}");
+    keys(&mut app, "o");
+    assert!(footer(&app, 200).contains("docs isn't running. S starts it."));
+    keys(&mut app, "s");
+    assert!(footer(&app, 200).contains("docs is already stopped."));
+
+    // worker has no port at all.
+    keys(&mut app, "k");
+    keys(&mut app, "y");
+    assert!(footer(&app, 200).contains("worker has no port to open."));
+
+    // A stopped stack: S starts it, the rest wait.
+    app.stacks[0].live = false;
+    let f = footer(&app, 200);
+    assert!(
+        f.contains("S start stack") && !f.contains("r restart"),
+        "{f}"
+    );
+    keys(&mut app, "r");
+    assert!(footer(&app, 200).contains("app is stopped. S starts it."));
+}
+
+#[test]
+fn y_copies_the_line_the_selection_or_the_screen_and_says_how_many() {
+    let mut app = app_stack();
+    app.focus = Focus::Logs;
+    let copied = || {
+        crate::actions::COPIED
+            .with(|c| c.borrow().clone())
+            .unwrap_or_default()
+    };
+    // Nothing highlighted: the screen.
+    footer(&app, 200);
+    keys(&mut app, "y");
+    assert_eq!(copied().lines().count(), 6);
+    assert!(footer(&app, 200).contains("copied 6 lines: the lines on screen"));
+    // A highlighted line: just that one.
+    keys(&mut app, "k");
+    assert!(footer(&app, 200).contains("y copy line"));
+    keys(&mut app, "y");
+    assert_eq!(copied().lines().count(), 1);
+    assert!(footer(&app, 200).contains("copied 1 line"));
+    // A V selection: the selection.
+    keys(&mut app, "Vkk");
+    assert!(
+        footer(&app, 200).contains("y copy 3 lines"),
+        "{}",
+        footer(&app, 200)
+    );
+    keys(&mut app, "y");
+    assert_eq!(copied().lines().count(), 3);
+    // Y: everything that passes the filter.
+    keys(&mut app, "EY");
+    assert!(footer(&app, 200).contains("copied 3 lines: every line that passes the filter"));
 }
 
 #[test]

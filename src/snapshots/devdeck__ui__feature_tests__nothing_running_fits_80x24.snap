@@ -25,4 +25,4 @@ expression: "frame(&launcher(), 80, 24)"
 │                                                                              │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- h/l pane  [ ] stack  r restart  x stop others  o open  ? more
+ S start stack  enter logs  x stop others  ? help  q quit

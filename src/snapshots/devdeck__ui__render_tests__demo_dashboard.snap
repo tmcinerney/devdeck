@@ -33,4 +33,4 @@ expression: "frame(&demo(), W, H)"
 │                                  ││                                                                                  │
 │                                  ││                                                                                  │
 └──────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────────┘
- r restart  s stop  S start  R restart all  x stop others  o open  / filter  f full logs  A all logs  Y copy logs  c cle
+ r restart  s stop  o open  y copy URL  a attach  enter logs  R restart all  x stop others  D down  ? help  q quit
