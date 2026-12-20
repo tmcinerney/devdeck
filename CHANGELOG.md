@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.1](https://github.com/tmcinerney/devdeck/compare/v0.6.0...v0.6.1) (2026-12-20)
+
+
+### Bug fixes
+
+* the selected stack and process are one even highlight bar ([5e872d3](https://github.com/tmcinerney/devdeck/commit/5e872d3fa80d6ccec6351b5afae8f4e3cc546436))
+
+
+### Documentation
+
+* **site:** release summary skips site-scoped entries; site work never uses fix or feat ([d3aa3cf](https://github.com/tmcinerney/devdeck/commit/d3aa3cfab98315ce2959cf973bcf26089445b36b))
+
 ## [0.6.0](https://github.com/tmcinerney/devdeck/compare/v0.5.0...v0.6.0) (2026-12-20)
 
 
