@@ -1,0 +1,209 @@
+//! End-to-end tests: run the real binary in a real terminal (tmux), press keys and read
+//! the screen back. They cover what render tests can't: handing the terminal to a child
+//! and taking it back, Ctrl-C, and leaving the terminal as it was found.
+//!
+//! No real stacks are touched: devdeck sees one pinned folder in a temp directory, and
+//! `devenv` is a script that records how it was called. Skipped when tmux is missing.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+struct Tmux {
+    socket: String,
+    dir: tempfile::TempDir,
+}
+
+impl Tmux {
+    fn cmd(&self, args: &[&str]) -> Output {
+        Command::new("tmux")
+            .args(["-L", &self.socket, "-f", "/dev/null"])
+            .args(args)
+            .output()
+            .expect("run tmux")
+    }
+
+    fn screen(&self) -> String {
+        String::from_utf8_lossy(&self.cmd(&["capture-pane", "-p", "-t", "e2e"]).stdout).into_owned()
+    }
+
+    fn keys(&self, keys: &[&str]) {
+        let mut args = vec!["send-keys", "-t", "e2e"];
+        args.extend_from_slice(keys);
+        self.cmd(&args);
+    }
+
+    fn flag(&self, name: &str) -> String {
+        let f = format!("#{{{name}}}");
+        String::from_utf8_lossy(&self.cmd(&["display", "-p", "-t", "e2e", &f]).stdout)
+            .trim()
+            .to_string()
+    }
+
+    /// Wait until the screen shows `text`, or fail with what it shows instead.
+    fn wait_for(&self, text: &str) -> String {
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            let screen = self.screen();
+            if screen.contains(text) {
+                return screen;
+            }
+            if Instant::now() > until {
+                panic!("timed out waiting for {text:?}; the screen shows:\n{screen}");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn calls(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join("calls")).unwrap_or_default()
+    }
+}
+
+impl Drop for Tmux {
+    fn drop(&mut self) {
+        self.cmd(&["kill-server"]);
+    }
+}
+
+fn have_tmux() -> bool {
+    Command::new("tmux")
+        .arg("-V")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+/// Start devdeck in a 120x32 tmux pane, with a pinned stack named `shop` and a fake
+/// devenv. The pane stays open after devdeck exits and prints its exit status.
+fn start(name: &str) -> Tmux {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let stack = root.join("shop");
+    std::fs::create_dir_all(&stack).unwrap();
+    std::fs::create_dir_all(root.join("runtime")).unwrap();
+    let devenv = root.join("devenv");
+    let calls = root.join("calls");
+    std::fs::write(
+        &devenv,
+        format!(
+            "#!/bin/sh\n\
+             echo \"$*\" >> '{calls}'\n\
+             if [ \"$1 $2\" = 'processes attach' ]; then\n\
+               echo FAKE-ATTACH-OPEN\n\
+               trap 'echo FAKE-ATTACH-CLOSED; exit 130' INT\n\
+               while :; do sleep 0.1; done\n\
+             fi\n",
+            calls = calls.display()
+        ),
+    )
+    .unwrap();
+    make_executable(&devenv);
+
+    let bin = env!("CARGO_BIN_EXE_devdeck");
+    let env = [
+        ("DEVDECK_CONFIG", root.join("none.toml")),
+        ("DEVDECK_PIN", stack.clone()),
+        ("DEVDECK_RUNTIME_DIRS", root.join("runtime")),
+        ("DEVDECK_DEVENV", devenv.clone()),
+        ("DEVDECK_WORKTREES", PathBuf::from("0")),
+        ("DEVDECK_HTTP", PathBuf::from("0")),
+        ("DEVDECK_NOTIFY", PathBuf::from("0")),
+        ("TERM", PathBuf::from("xterm-256color")),
+    ];
+    let env: Vec<String> = env
+        .iter()
+        .map(|(k, v)| format!("{k}='{}'", v.display()))
+        .collect();
+    let script = format!(
+        "env {} '{bin}'; echo DEVDECK-EXIT=$?; sleep 60",
+        env.join(" ")
+    );
+    let t = Tmux {
+        socket: format!("devdeck-e2e-{}-{name}", std::process::id()),
+        dir,
+    };
+    let out = t.cmd(&[
+        "new-session",
+        "-d",
+        "-s",
+        "e2e",
+        "-x",
+        "120",
+        "-y",
+        "32",
+        "sh",
+        "-c",
+        &script,
+    ]);
+    assert!(
+        out.status.success(),
+        "tmux: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    t
+}
+
+fn make_executable(p: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+macro_rules! need_tmux {
+    () => {
+        if !have_tmux() {
+            eprintln!("skipping: tmux is not installed (it comes with the devenv shell)");
+            return;
+        }
+    };
+}
+
+#[test]
+fn attach_then_ctrl_c_returns_to_the_dashboard_and_q_restores_the_terminal() {
+    need_tmux!();
+    let t = start("attach");
+    t.wait_for("Stacks");
+    t.wait_for("shop");
+    assert_eq!(
+        t.flag("alternate_on"),
+        "1",
+        "the dashboard uses the alternate screen"
+    );
+
+    t.keys(&["a"]);
+    t.wait_for("FAKE-ATTACH-OPEN");
+    assert_eq!(t.flag("alternate_on"), "0", "attach gets the normal screen");
+
+    t.keys(&["C-c"]);
+    let screen = t.wait_for("Stacks");
+    assert!(screen.contains("shop"), "back on the dashboard:\n{screen}");
+    assert_eq!(t.flag("alternate_on"), "1");
+    assert!(
+        !t.screen().contains("DEVDECK-EXIT"),
+        "Ctrl-C in attach must not quit devdeck"
+    );
+
+    t.keys(&["q"]);
+    let screen = t.wait_for("DEVDECK-EXIT=0");
+    assert!(
+        screen.contains("FAKE-ATTACH-CLOSED"),
+        "the child got Ctrl-C:\n{screen}"
+    );
+    assert_eq!(t.flag("alternate_on"), "0", "alternate screen left");
+    assert_eq!(t.flag("cursor_flag"), "1", "cursor shown again");
+    assert_eq!(t.flag("mouse_any_flag"), "0", "mouse capture released");
+
+    let calls = t.calls();
+    assert_eq!(calls.trim(), "processes attach", "devenv calls: {calls}");
+}
+
+#[test]
+fn ctrl_c_on_the_dashboard_quits_without_stopping_anything() {
+    need_tmux!();
+    let t = start("ctrlc");
+    t.wait_for("shop");
+    t.keys(&["C-c"]);
+    t.wait_for("DEVDECK-EXIT=0");
+    assert_eq!(t.flag("alternate_on"), "0");
+    assert_eq!(t.flag("cursor_flag"), "1");
+    assert_eq!(t.calls(), "", "Ctrl-C ran devenv: {}", t.calls());
+}
