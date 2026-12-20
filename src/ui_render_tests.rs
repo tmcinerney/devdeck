@@ -263,3 +263,47 @@ fn a_asks_to_attach_to_the_selected_stack() {
     let exit = app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
     assert!(matches!(exit, Some(Exit::Attach(root)) if root == app.stacks[0].root));
 }
+
+/// The logs pane text of a frame, borders and the left column removed.
+fn logs_text(app: &App) -> String {
+    frame(app, W, H)
+        .lines()
+        .skip(9)
+        .map(|l| l.chars().skip(37).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn empty_log_panes_say_why_and_what_to_press() {
+    // Every line hidden by the level filter.
+    let mut app = app_stack();
+    app.focus = Focus::Processes;
+    keys(&mut app, "j"); // worker: one INFO line
+    assert_eq!(app.proc().unwrap().name, "worker");
+    keys(&mut app, "EE");
+    let text = logs_text(&app);
+    assert!(
+        text.contains("No lines match; 1 line hidden. E shows every level."),
+        "{text}"
+    );
+
+    // An optional process that was never started, and one that was stopped.
+    keys(&mut app, "Ej");
+    assert_eq!(app.proc().unwrap().name, "docs");
+    assert!(logs_text(&app).contains("docs has not been started. S starts it."));
+    keys(&mut app, "j");
+    assert!(logs_text(&app).contains("storybook is stopped. S starts it."));
+
+    // A running process with nothing yet.
+    let mut app = app_stack();
+    app.logs.clear();
+    assert!(logs_text(&app).contains("No output yet."));
+
+    // A stopped stack.
+    let mut app = app_stack();
+    app.stacks[0].live = false;
+    app.logs.clear();
+    let text = logs_text(&app);
+    assert!(text.contains("app is stopped. S starts it."), "{text}");
+}

@@ -216,6 +216,8 @@ struct App {
     attach_gen: u64,
     /// The lowest log level shown (`E` cycles all, warnings and errors, errors).
     min_level: crate::loglevel::MinLevel,
+    /// Log panes cleared with c or C that have had no line since.
+    cleared: std::collections::HashSet<LogKey>,
     /// Stacks whose attach stream closed, with the manager pid they had, so the reattach
     /// can say whether the stack restarted (fresh lines) or only the stream dropped.
     detached: HashMap<PathBuf, Option<i32>>,
@@ -605,6 +607,7 @@ impl App {
             attached: HashMap::new(),
             attach_gen: 0,
             min_level: Default::default(),
+            cleared: Default::default(),
             detached: HashMap::new(),
             phase_since: HashMap::new(),
             inflight: HashSet::new(),
@@ -738,6 +741,7 @@ impl App {
             line.push_str(" …");
         }
         let at = self.logs_live.contains(&key.0).then(unix_now);
+        self.cleared.remove(&key);
         self.log_seq += 1;
         let seq = self.log_seq;
         let buf = self.logs.entry(key).or_default();
@@ -1612,8 +1616,9 @@ impl App {
 
     /// Clear every stack's log panes.
     fn clear_all_logs(&mut self) {
-        for buf in self.logs.values_mut() {
+        for (key, buf) in self.logs.iter_mut() {
             buf.clear();
+            self.cleared.insert(key.clone());
         }
         self.scroll = 0;
         self.set_status("cleared every stack's logs; devenv keeps them", false);
@@ -1633,6 +1638,7 @@ impl App {
             if let Some(buf) = self.logs.get_mut(&(key.clone(), n.clone())) {
                 buf.clear();
             }
+            self.cleared.insert((key.clone(), n.clone()));
         }
         self.scroll = 0;
         self.set_status("cleared the view; devenv keeps the log", false);
@@ -2316,6 +2322,60 @@ impl App {
         Some((p.name.clone(), lines))
     }
 
+    /// Why the logs pane is empty, and what to press: an empty pane must never look like
+    /// a hang.
+    fn empty_logs_reason(&self) -> String {
+        let Some(s) = self.stack() else {
+            return String::new();
+        };
+        let names: Vec<String> = if self.all_logs {
+            s.processes.iter().map(|p| p.name.clone()).collect()
+        } else {
+            self.proc()
+                .map(|p| vec![p.name.clone()])
+                .unwrap_or_default()
+        };
+        let held: usize = names
+            .iter()
+            .filter_map(|n| self.logs.get(&(s.key(), n.clone())))
+            .map(|b| b.len())
+            .sum();
+        if held > 0 {
+            let mut how = Vec::new();
+            if self.search.is_some() {
+                how.push("Esc clears the search");
+            }
+            if self.min_level != crate::loglevel::MinLevel::All {
+                how.push("E shows every level");
+            }
+            if self.filter != StreamFilter::Both {
+                how.push("L shows both streams");
+            }
+            let lines = if held == 1 { "line" } else { "lines" };
+            return format!("No lines match; {held} {lines} hidden. {}.", how.join(", "));
+        }
+        if !s.live {
+            return format!("{} is stopped. S starts it.", s.name());
+        }
+        if let Some(p) = self.proc().filter(|_| !self.all_logs) {
+            match p.phase {
+                Phase::NotStarted => {
+                    return format!("{} has not been started. S starts it.", p.name);
+                }
+                Phase::Stopped => return format!("{} is stopped. S starts it.", p.name),
+                _ => {}
+            }
+        }
+        if names
+            .iter()
+            .any(|n| self.cleared.contains(&(s.key(), n.clone())))
+        {
+            return "Cleared. New lines appear here as they arrive; devenv keeps the full log."
+                .into();
+        }
+        "No output yet. New lines appear here as they arrive.".into()
+    }
+
     /// A log line as copied: optional time and process prefix, colour codes removed.
     fn plain_log_line(&self, process: Option<&str>, l: &LogLine) -> String {
         let mut out = String::new();
@@ -2354,7 +2414,6 @@ impl App {
             _ if self.scroll == 0 => "following".into(),
             _ => "scrolled".into(),
         };
-        let needle = self.search.as_ref();
         let search = match &self.search {
             Some(q) => format!(" · /{q}"),
             None => String::new(),
@@ -2373,16 +2432,11 @@ impl App {
         let inner = block.inner(area);
         f.render_widget(block, area);
 
-        if lines.is_empty() && needle.is_none() {
+        if lines.is_empty() {
             f.render_widget(
-                Paragraph::new("Waiting for log lines ...").style(t.muted()),
-                inner,
-            );
-            return;
-        }
-        if lines.is_empty() && needle.is_some() {
-            f.render_widget(
-                Paragraph::new("No lines match the filter. Esc clears it.").style(t.muted()),
+                Paragraph::new(self.empty_logs_reason())
+                    .style(t.muted())
+                    .wrap(Wrap { trim: false }),
                 inner,
             );
             return;

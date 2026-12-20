@@ -11,7 +11,7 @@ expression: text
 │                                  ││ storybook   ○ stopped        0         http :6006                                │
 │                                  │└──────────────────────────────────────────────────────────────────────────────────┘
 │                                  │┌ Logs · api · stdout+stderr · following ──────────────────────────────────────────┐
-│                                  ││Waiting for log lines ...                                                         │
+│                                  ││Cleared. New lines appear here as they arrive; devenv keeps the full log.         │
 │                                  ││                                                                                  │
 │                                  ││                                                                                  │
 │                                  ││                                                                                  │
