@@ -354,6 +354,8 @@ struct App {
     /// screen and Ctrl-d moves by half of what is visible.
     scroll_seen: std::cell::Cell<usize>,
     log_height: std::cell::Cell<usize>,
+    /// Width of the last frame drawn.
+    frame_width: std::cell::Cell<u16>,
     dormant_count: usize,
     filter: StreamFilter,
     logs_full: bool,
@@ -951,6 +953,7 @@ impl App {
             pending_g: false,
             scroll_seen: std::cell::Cell::new(0),
             log_height: std::cell::Cell::new(10),
+            frame_width: std::cell::Cell::new(WIDE),
             dormant_count: 0,
             filter: StreamFilter::Both,
             logs_full: false,
@@ -1398,9 +1401,9 @@ impl App {
             return None;
         }
 
-        let narrow = crossterm::terminal::size()
-            .map(|(w, _)| w < WIDE)
-            .unwrap_or(false);
+        // The width of the frame last drawn, not the terminal's: under `snapshot` and in
+        // tests they differ, and the frame is what the keys act on.
+        let narrow = self.frame_width.get() < WIDE;
         if (self.focus == Focus::Logs || self.logs_full) && self.log_key(key) {
             return None;
         }
@@ -2363,6 +2366,7 @@ impl App {
     // ---- drawing -----------------------------------------------------------------
 
     fn draw(&self, f: &mut Frame) {
+        self.frame_width.set(f.area().width);
         self.scroll_seen.set(self.scroll);
         *self.hits.borrow_mut() = Hits::default();
         let area = f.area();

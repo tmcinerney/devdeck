@@ -788,3 +788,36 @@ fn a_failed_attach_says_why_once_not_on_every_retry() {
     app.handle_msg(Msg::AttachClosed(key, 2, why));
     assert!(!footer(&app, 200).contains("live logs stopped"));
 }
+
+#[test]
+fn keys_follow_the_layout_of_the_frame_drawn_not_the_terminal() {
+    // Narrow: the stack list is a tab strip, so Tab never focuses it.
+    let mut app = demo();
+    frame(&app, 80, 24);
+    for _ in 0..4 {
+        keys(&mut app, "\t");
+        assert_ne!(app.focus, Focus::Stacks);
+    }
+    // Wide: Tab reaches the stack list.
+    let mut app = demo();
+    frame(&app, 160, 40);
+    let mut seen = false;
+    for _ in 0..4 {
+        keys(&mut app, "\t");
+        seen |= app.focus == Focus::Stacks;
+    }
+    assert!(seen);
+}
+
+#[test]
+fn demo_dashboard_fits_a_phone_width() {
+    // Below NARROW the panes stack; the header and footer still fit.
+    insta::assert_snapshot!(frame(&demo(), 56, 20));
+}
+
+#[test]
+fn confirm_overlay() {
+    let mut app = demo();
+    keys(&mut app, "R");
+    insta::assert_snapshot!(frame(&app, W, H));
+}

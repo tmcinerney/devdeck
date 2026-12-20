@@ -1,0 +1,24 @@
+---
+source: src/ui_render_tests.rs
+expression: "frame(&demo(), 56, 20)"
+---
+ devdeck  13 ready · 1 failing                   ? help
+ ●services  ● shop 3/3  ✕shop-checkout ●shop-search ●bil
+┌ shop / api · main ───────────────────────────────────┐
+│ PROCESS                   PHASE      ↻   PORT        │
+│▸api                       ● ready    0   8000  200   │
+│ worker                    ● ready    0   —           │
+│ web                       ● ready    0   3000  200   │
+└──────────────────────────────────────────────────────┘
+┌ Logs · api · stdout+stderr · 10 lines · following ───┐
+│INFO  GET /health 200 2ms                             │
+│INFO  GET /api/products?page=1 200 18ms               │
+│INFO  GET /api/cart 200 7ms                           │
+│INFO  POST /api/cart/items 201 12ms                   │
+│WARN  slow query 842ms: SELECT * FROM inventory WHERE │
+│↳ sku = $1                                            │
+│INFO  POST /api/checkout/session 200 96ms             │
+│INFO  GET /api/orders/1042 200 9ms                    │
+│INFO  GET /health 200 1ms                             │
+└──────────────────────────────────────────────────────┘
+ r restart  s stop  o open  y copy URL  ? help  q quit
