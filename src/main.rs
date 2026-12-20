@@ -10,16 +10,44 @@ use devdeck::args::{Cli, Cmd};
 use devdeck::{alerts, cli, config, jump, launcher, ports, skill, ui, worktrees};
 
 fn main() -> ExitCode {
+    quiet_on_closed_pipe();
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => match e.downcast_ref::<cli::ExitStatus>() {
             Some(s) => ExitCode::from(s.0),
+            // The reader of our output went away (`devdeck logs | head`): not an error.
+            None if e.chain().any(|c| {
+                c.downcast_ref::<std::io::Error>()
+                    .is_some_and(|io| io.kind() == std::io::ErrorKind::BrokenPipe)
+            }) =>
+            {
+                ExitCode::from(141)
+            }
             None => {
                 eprintln!("devdeck: {e:#}");
                 ExitCode::from(2)
             }
         },
     }
+}
+
+/// `devdeck config | head -1`: once the reader closes the pipe, `println!` panics.
+/// Rust ignores SIGPIPE, and restoring it would also kill devdeck on a write to a
+/// manager's socket that closed, so leave quietly instead, as a shell tool does.
+fn quiet_on_closed_pipe() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = info
+            .payload()
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| info.payload().downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        if msg.starts_with("failed printing to stdout") && msg.contains("Broken pipe") {
+            std::process::exit(141); // 128 + SIGPIPE, what a shell reports
+        }
+        previous(info);
+    }));
 }
 
 fn run() -> Result<()> {

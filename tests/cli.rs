@@ -25,6 +25,11 @@ fn fake_manager(runtime: &Path) {
                 let _ = BufReader::new(&conn).read_line(&mut req);
                 let reply = if req.contains("\"list\"") {
                     format!(r#"{{"status":"process_list","processes":[{web}]}}"#)
+                } else if req.contains("\"logs\"") && req.contains("\"lines\":100000") {
+                    // Far more than a pipe holds, for the closed-pipe test.
+                    let lines = vec!["GET / 200"; 100_000].join("\n");
+                    serde_json::json!({"status":"process_logs","stdout":lines,"stderr":""})
+                        .to_string()
                 } else if req.contains("\"logs\"") {
                     r#"{"status":"process_logs","stdout":"listening on 8000\nGET / 200","stderr":"ERROR db timeout"}"#
                         .into()
@@ -59,8 +64,12 @@ fn env() -> Env {
 }
 
 fn devdeck(env: &Env, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_devdeck"))
-        .args(args)
+    command(env, args).output().unwrap()
+}
+
+fn command(env: &Env, args: &[&str]) -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_devdeck"));
+    c.args(args)
         .env("DEVDECK_RUNTIME_DIRS", &env.runtime)
         .env("DEVDECK_CONFIG", &env.config)
         // Only the fake stack: no stopped worktrees or devenv-allowed folders from this
@@ -68,9 +77,8 @@ fn devdeck(env: &Env, args: &[&str]) -> Output {
         .env("DEVDECK_WORKTREES", "0")
         .env("DEVDECK_AVAILABLE", "0")
         .env_remove("NO_COLOR")
-        .current_dir(env.runtime.parent().unwrap())
-        .output()
-        .unwrap()
+        .current_dir(env.runtime.parent().unwrap());
+    c
 }
 
 fn text(b: &[u8]) -> String {
@@ -122,4 +130,34 @@ fn config_check_exits_1_on_a_broken_file() {
     std::fs::write(&e.config, "").unwrap();
     let out = devdeck(&e, &["config", "--check"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+}
+
+#[test]
+fn output_into_a_closed_pipe_exits_quietly() {
+    use std::io::Read;
+    use std::process::Stdio;
+    let env = env();
+    let mut child = command(&env, &["logs", "web", "--tail", "100000"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Read one byte, then close the pipe like `head -c1`.
+    let mut out = child.stdout.take().unwrap();
+    out.read_exact(&mut [0u8; 1]).unwrap();
+    drop(out);
+    let mut err = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
+    let status = child.wait().unwrap();
+    assert_eq!(err, "", "nothing on stderr");
+    assert_eq!(
+        status.code(),
+        Some(141),
+        "128 + SIGPIPE, as a shell tool exits"
+    );
 }
