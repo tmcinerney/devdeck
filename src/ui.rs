@@ -2344,10 +2344,27 @@ impl App {
                 t.fg(t.attention),
             ));
         }
-        let right = if area.width >= 80 {
-            format!("{}  ? help ", self.host)
+        // Filters that hide something, so a quiet log pane isn't mistaken for a quiet stack.
+        let mut filters: Vec<String> = Vec::new();
+        if let Some(q) = self.search.as_deref().filter(|q| !q.is_empty()) {
+            filters.push(format!("/{q}"));
+        }
+        let level = self.min_level.label().trim_start_matches(" · ");
+        if !level.is_empty() {
+            filters.push(level.to_string());
+        }
+        if self.filter != StreamFilter::Both {
+            filters.push(format!("{} only", self.filter.label()));
+        }
+        let filters = if filters.is_empty() {
+            String::new()
         } else {
-            "? help ".into()
+            format!("filter: {}  ", filters.join(", "))
+        };
+        let right = if area.width >= 80 {
+            format!("{filters}{}  ? help ", self.host)
+        } else {
+            format!("{filters}? help ")
         };
         let used: usize = spans.iter().map(|s| s.width()).sum();
         let gap = (area.width as usize).saturating_sub(used + right.chars().count());

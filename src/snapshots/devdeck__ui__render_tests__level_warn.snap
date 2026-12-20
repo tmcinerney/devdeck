@@ -2,7 +2,7 @@
 source: src/ui_render_tests.rs
 expression: "frame(&app, W, H)"
 ---
- devdeck   1 stacks · 2 ready                                                                        dev@laptop  ? help
+ devdeck   1 stacks · 2 ready                                           filter: warnings and errors  dev@laptop  ? help
 ┌ Stacks ──────────────────────────┐┌ app · main · /home/dev/src/app ──────────────────────────────────────────────────┐
 │▸● app                         2/2││ PROCESS     PHASE            RESTARTS  PORTS                                     │
 │    2 off · main                  ││▸api         ● ready ≥0s      0         http :8000                                │

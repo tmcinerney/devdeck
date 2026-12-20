@@ -736,3 +736,18 @@ fn esc_never_quits_and_only_enter_confirms() {
     keys(&mut app, "R");
     assert!(frame(&app, W, H).contains("enter  confirm"));
 }
+
+#[test]
+fn header_names_the_filters_that_hide_log_lines() {
+    let mut app = app_stack();
+    let header = |app: &App| frame(app, 160, H).lines().next().unwrap().to_string();
+    assert!(!header(&app).contains("filter:"));
+    app.focus = Focus::Logs;
+    keys(&mut app, "EL");
+    app.search = Some("timeout".into());
+    let h = header(&app);
+    assert!(
+        h.contains("filter: /timeout, warnings and errors, stdout only"),
+        "{h}"
+    );
+}
