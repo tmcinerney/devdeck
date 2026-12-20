@@ -131,36 +131,55 @@ fn run_cli(root: &Path, action: &Action) -> Result<String> {
     if !root.is_dir() {
         bail!("{} no longer exists", root.display());
     }
-    let mut child = Command::new(devenv_bin())
-        .args(action.cli_args())
-        .current_dir(root)
+    let mut cmd = Command::new(devenv_bin());
+    cmd.args(action.cli_args()).current_dir(root);
+    run_captured(cmd, &action.describe(), CLI_DEADLINE)
+        .with_context(|| format!("in {}", root.display()))
+}
+
+/// Run a command to completion, keeping its output, but give up after `deadline`.
+/// stdout and stderr are drained on their own threads while it runs: a pipe holds
+/// about 64 KB, and a child that fills one blocks until someone reads it, so waiting
+/// first and reading after would stall any command that prints more than that.
+fn run_captured(mut cmd: Command, what: &str, deadline: Duration) -> Result<String> {
+    let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .with_context(|| format!("run {} in {}", action.describe(), root.display()))?;
+        .with_context(|| format!("run {what}"))?;
+    let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        })
+    };
+    let out = drain(child.stdout.take().map(|p| Box::new(p) as _));
+    let err = drain(child.stderr.take().map(|p| Box::new(p) as _));
     let started = Instant::now();
-    loop {
-        if child.try_wait()?.is_some() {
-            break;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
         }
-        if started.elapsed() > CLI_DEADLINE {
+        if started.elapsed() > deadline {
+            // The readers end when the command (and anything holding its pipes) exits.
             bail!(
-                "{} still running after {}s; outcome unknown",
-                action.describe(),
-                CLI_DEADLINE.as_secs()
+                "{what} still running after {}s; outcome unknown",
+                deadline.as_secs()
             );
         }
         thread::sleep(Duration::from_millis(100));
-    }
-    let out = child.wait_with_output()?;
+    };
     let text = format!(
         "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+        String::from_utf8_lossy(&out.join().unwrap_or_default()),
+        String::from_utf8_lossy(&err.join().unwrap_or_default())
     );
-    if !out.status.success() {
-        bail!("{} failed: {}", action.describe(), last_line(&text));
+    if !status.success() {
+        bail!("{what} failed: {}", last_line(&text));
     }
     Ok(last_line(&text))
 }
@@ -288,6 +307,34 @@ mod tests {
             "aHR0cDovL2xvY2FsaG9zdDo1MDAw"
         );
         assert_eq!(base64(b"ab"), "YWI=");
+    }
+
+    #[test]
+    fn long_cli_output_does_not_stall_the_wait() {
+        // More than a pipe's ~64 KB on each stream: if the output were only read after
+        // the command exits, the command would block on a full pipe and never exit.
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            "head -c 300000 /dev/zero | tr '\\0' x; echo; \
+             head -c 300000 /dev/zero | tr '\\0' y >&2; echo >&2; echo done >&2",
+        ]);
+        let started = Instant::now();
+        let out = run_captured(cmd, "big output", Duration::from_secs(20)).unwrap();
+        assert!(
+            out == "done",
+            "last line was {} bytes, not \"done\"",
+            out.len()
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn failed_cli_reports_its_last_line() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "echo working; echo 'it broke' >&2; exit 3"]);
+        let err = run_captured(cmd, "thing", Duration::from_secs(10)).unwrap_err();
+        assert_eq!(err.to_string(), "thing failed: it broke");
     }
 
     #[test]
