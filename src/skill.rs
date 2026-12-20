@@ -200,7 +200,7 @@ mod tests {
     /// The hand-written intro can't drift from the CLI: every `--flag` it names exists.
     #[test]
     fn intro_only_names_real_flags() {
-        let cmd = crate::Cli::command();
+        let cmd = crate::args::Cli::command();
         let mut known = std::collections::HashSet::new();
         for sub in cmd.get_subcommands() {
             for a in sub.get_arguments() {
@@ -226,7 +226,7 @@ mod tests {
 
     #[test]
     fn every_visible_command_and_flag_is_documented() {
-        let cmd = crate::Cli::command();
+        let cmd = crate::args::Cli::command();
         let doc = render(&cmd);
         for sub in cmd.get_subcommands().filter(|s| !s.is_hide_set()) {
             if matches!(sub.get_name(), "skill" | "completions") {

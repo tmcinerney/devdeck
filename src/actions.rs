@@ -2,6 +2,7 @@
 //! they reach the exact manager on screen. Stack-level actions that devenv only offers
 //! through its CLI (`down`, `up -d`) run `devenv` in the stack's folder.
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -256,6 +257,32 @@ pub fn open_url(url: &str) -> Result<String> {
         .stderr(Stdio::null())
         .spawn()?;
     Ok(format!("opened {url}"))
+}
+
+/// Run devenv's per-stack view as a child and wait for it, on a cleared screen that
+/// starts with how to get back.
+pub fn attach_and_return(root: &Path) -> Result<()> {
+    eprintln!(
+        "\x1b[2J\x1b[H── devdeck: attached to {}. Ctrl-C returns to devdeck; processes keep running ──",
+        root.display()
+    );
+    // Ctrl-C reaches the whole foreground process group. Ignore it here so only the
+    // child leaves; the child gets the default handler back before exec.
+    // SAFETY: signal() is async-signal-safe, and pre_exec runs only that.
+    let previous = unsafe { libc::signal(libc::SIGINT, libc::SIG_IGN) };
+    let status = unsafe {
+        Command::new(devenv_bin())
+            .args(["processes", "attach"])
+            .current_dir(root)
+            .pre_exec(|| {
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                Ok(())
+            })
+            .status()
+    };
+    unsafe { libc::signal(libc::SIGINT, previous) };
+    status?;
+    Ok(())
 }
 
 #[cfg(test)]

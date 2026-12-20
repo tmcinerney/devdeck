@@ -1,0 +1,21 @@
+//! devdeck as a library, so integration tests and the binary share one crate.
+
+pub mod actions;
+pub mod alerts;
+pub mod args;
+pub mod backlog;
+pub mod cli;
+pub mod config;
+pub mod demo;
+pub mod discovery;
+pub mod groups;
+pub mod health;
+pub mod launcher;
+pub mod loglevel;
+pub mod ports;
+pub mod protocol;
+pub mod skill;
+pub mod theme;
+pub mod trust;
+pub mod ui;
+pub mod worktrees;

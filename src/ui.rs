@@ -624,7 +624,7 @@ fn event_loop(
 fn attach_here(terminal: &mut ratatui::DefaultTerminal, app: &mut App, root: &Path) {
     let _ = crossterm::execute!(std::io::stdout(), DisableMouseCapture);
     ratatui::restore();
-    let result = crate::attach_and_return(root);
+    let result = crate::actions::attach_and_return(root);
     *terminal = ratatui::init();
     if app.mouse {
         let _ = crossterm::execute!(std::io::stdout(), EnableMouseCapture);
