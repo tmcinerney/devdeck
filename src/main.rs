@@ -369,8 +369,8 @@ fn main() -> Result<()> {
     }
 }
 
-/// The dashboard. `a` lends the terminal to devenv's attach view; leaving it (q or
-/// Ctrl-C, which only detach) comes back here.
+/// The dashboard. `a` lends the terminal to devenv's attach view; leaving it (Ctrl-C,
+/// which only detaches; q does nothing there) comes back here.
 fn dashboard() -> Result<()> {
     loop {
         match ui::run(ui::Mode::Dashboard)? {
@@ -383,7 +383,7 @@ fn dashboard() -> Result<()> {
 /// Run devenv's per-stack view as a child and wait for it.
 fn attach_and_return(root: &Path) -> Result<()> {
     eprintln!(
-        "devdeck: attaching to {} (q or Ctrl-C returns to devdeck; processes keep running)",
+        "devdeck: attaching to {} (Ctrl-C returns to devdeck; processes keep running)",
         root.display()
     );
     // Ctrl-C reaches the whole foreground process group. Ignore it here so only the
