@@ -2585,7 +2585,7 @@ impl App {
         hits.tab_spans.clear();
         for (i, s) in self.stacks.iter().enumerate() {
             let start = area.x + spans.iter().map(|s| s.width() as u16).sum::<u16>();
-            let name = s.name().trim_start_matches("_stack-").to_string();
+            let name = s.name();
             if Some(i) == sel {
                 // The selected tab keeps its health glyph and count: the stack list is
                 // hidden at this width, so this is the only place they show.

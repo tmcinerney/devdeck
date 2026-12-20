@@ -72,7 +72,7 @@ pub struct Config {
     pub stuck_after_secs: u64,
     /// Port names `o` and `y` prefer, in order; otherwise the first port.
     pub open_ports: Vec<String>,
-    pub http: Http,
+    pub http: HttpProbe,
     pub logs: Logs,
     /// Named groups of stacks by git remote owner, each with a launch prefix.
     pub groups: std::collections::BTreeMap<String, crate::groups::Group>,
@@ -83,7 +83,7 @@ pub struct Config {
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
-pub struct Http {
+pub struct HttpProbe {
     pub enabled: bool,
     pub interval_secs: u64,
     pub timeout_ms: u64,
@@ -196,10 +196,6 @@ fn expand(p: &Path) -> PathBuf {
     }
 }
 
-fn default_pins() -> Vec<PathBuf> {
-    Vec::new()
-}
-
 fn default_runtime_dirs(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
     let mut dirs = vec![PathBuf::from("/tmp")];
     if let Some(xdg) = env("XDG_RUNTIME_DIR").map(PathBuf::from)
@@ -240,7 +236,7 @@ fn load(path: &Path, env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result
         v.iter().map(|p| expand(p)).collect()
     } else {
         note("pins", Source::Default);
-        default_pins()
+        Vec::new()
     };
     let runtime_dirs = if let Some(v) = paths_env("DEVDECK_RUNTIME_DIRS") {
         note("runtime_dirs", Source::Env);
@@ -324,7 +320,7 @@ fn load(path: &Path, env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result
         open_ports: file
             .open_ports
             .unwrap_or_else(|| ["http", "https", "ui", "web"].map(String::from).to_vec()),
-        http: Http {
+        http: HttpProbe {
             enabled: http_enabled,
             interval_secs: http_file.interval_secs.unwrap_or(10),
             timeout_ms: http_file.timeout_ms.unwrap_or(800),
@@ -399,7 +395,6 @@ pub const TEMPLATE: &str = r#"# devdeck settings. Every key is optional; DEVDECK
 # owners = ["my-github-name"]
 "#;
 
-/// `devdeck config`: print the effective settings.
 /// Parse a config file strictly, for scripts and Nix builds.
 pub fn check(file: Option<&Path>) -> Result<()> {
     let p = file.map_or_else(path, Path::to_path_buf);
@@ -411,6 +406,7 @@ pub fn check(file: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
+/// `devdeck config`: print the effective settings.
 pub fn show(json: bool) -> Result<()> {
     let c = get();
     if json {

@@ -1,5 +1,5 @@
-//! Semantic colour roles, copied from Trellis's board (`rust/src/ui.rs`) so both tools
-//! look alike. Visual decisions go through roles, never raw colours at call sites.
+//! Semantic colour roles. Visual decisions go through roles, never raw colours at call
+//! sites. `DARK` is the default; `MONO` is for `NO_COLOR`.
 
 use ratatui::style::{Color, Modifier, Style};
 

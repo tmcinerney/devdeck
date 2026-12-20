@@ -440,13 +440,12 @@ fn main() -> Result<()> {
         }
         Cmd::Config { json, .. } => config::show(json),
         Cmd::Skill { install } => {
-            let text = skill::render(&Cli::command());
             match install {
                 Some(dir) => {
                     let path = skill::install(&dir, &skill::stub())?;
                     println!("wrote {} (it defers to `devdeck skill`)", path.display());
                 }
-                None => print!("{text}"),
+                None => print!("{}", skill::render(&Cli::command())),
             }
             Ok(())
         }
