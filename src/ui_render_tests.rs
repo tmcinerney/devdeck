@@ -569,3 +569,38 @@ fn processes_that_are_off_are_dimmed_named_in_words_and_counted_on_the_stack() {
     assert_eq!(colour_of(&app, "storybook"), t.muted().fg.unwrap());
     assert_ne!(colour_of(&app, "worker"), t.muted().fg.unwrap());
 }
+
+#[test]
+fn no_color_draws_without_colour_and_selection_still_shows() {
+    let mut app = app_stack();
+    app.theme = crate::theme::MONO;
+    let buf = draw(&app, W, H);
+    for y in 0..H {
+        for x in 0..W {
+            let c = &buf[(x, y)];
+            assert_eq!(
+                (c.fg, c.bg),
+                (Color::Reset, Color::Reset),
+                "colour at {x},{y}"
+            );
+        }
+    }
+    // The selected process row in the focused pane is reverse video.
+    let text = frame(&app, W, H);
+    let y = text.lines().position(|l| l.contains("▸api")).unwrap() as u16;
+    let x = text.lines().nth(y as usize).unwrap().find("api").unwrap() as u16;
+    let x = text.lines().nth(y as usize).unwrap()[..x as usize]
+        .chars()
+        .count() as u16;
+    assert!(
+        buf[(x, y)]
+            .modifier
+            .contains(ratatui::style::Modifier::REVERSED)
+    );
+}
+
+#[test]
+fn text_uses_the_terminals_own_foreground() {
+    let app = app_stack();
+    assert_eq!(colour_of(&app, "worker"), Color::Reset);
+}

@@ -31,7 +31,7 @@ use crate::actions::{self, Action, Target};
 use crate::discovery::{self, Stack};
 use crate::health::{self, Http};
 use crate::protocol::{self, AttachEvent, LogStream, Phase, ProcessInfo};
-use crate::theme::{DARK, Theme};
+use crate::theme::Theme;
 
 /// Longest log line kept; longer lines are cut so one runaway line can't eat memory.
 const LINE_CAP: usize = 2000;
@@ -528,10 +528,29 @@ fn buffer_html(buf: &ratatui::buffer::Buffer, width: u16, height: u16) -> String
             } else {
                 ""
             };
+            let dim = if style.2.contains(Modifier::DIM) {
+                "opacity:0.6;"
+            } else {
+                ""
+            };
+            let (mut fg, mut bg) = (css(style.0, "inherit"), css(style.1, "transparent"));
+            // Reverse video swaps the terminal's colours: the page's default text colour
+            // becomes the background.
+            if style.2.contains(Modifier::REVERSED) {
+                let text_fg = if fg == "inherit" {
+                    "#cdd6f4".to_string()
+                } else {
+                    fg
+                };
+                let back = if bg == "transparent" {
+                    "#1e1e2e".to_string()
+                } else {
+                    bg
+                };
+                (fg, bg) = (back, text_fg);
+            }
             out.push_str(&format!(
-                "<span style=\"color:{};background:{};{bold}\">{text}</span>",
-                css(style.0, "inherit"),
-                css(style.1, "transparent"),
+                "<span style=\"color:{fg};background:{bg};{bold}{dim}\">{text}</span>",
             ));
         }
         out.push('\n');
@@ -827,7 +846,7 @@ impl App {
     fn new(mode: Mode, tx: SyncSender<Msg>) -> Self {
         App {
             mode,
-            theme: DARK,
+            theme: Theme::from_env(),
             stacks: Vec::new(),
             loaded: false,
             sel_key: None,
@@ -2269,13 +2288,7 @@ impl App {
         let ready: usize = live.iter().map(|s| s.ready_count().0).sum();
         let failed: usize = live.iter().map(|s| s.failed_count()).sum();
         let mut spans = vec![
-            Span::styled(
-                " devdeck ",
-                Style::new()
-                    .fg(ratatui::style::Color::Black)
-                    .bg(t.link)
-                    .add_modifier(ratatui::style::Modifier::BOLD),
-            ),
+            Span::styled(" devdeck ", t.badge(t.link)),
             Span::styled(
                 if area.width >= NARROW {
                     format!("  {} stacks · ", live.len())
@@ -2378,7 +2391,7 @@ impl App {
                 "stopped".into()
             };
             let row_style = if Some(i) == sel {
-                t.selected()
+                t.selected_in(focused)
             } else {
                 Style::new()
             };
@@ -2473,13 +2486,7 @@ impl App {
             let start = area.x + spans.iter().map(|s| s.width() as u16).sum::<u16>();
             let name = s.name().trim_start_matches("_stack-").to_string();
             if Some(i) == sel {
-                spans.push(Span::styled(
-                    format!(" {name} "),
-                    Style::new()
-                        .fg(ratatui::style::Color::Black)
-                        .bg(t.focus)
-                        .add_modifier(ratatui::style::Modifier::BOLD),
-                ));
+                spans.push(Span::styled(format!(" {name} "), t.badge(t.focus)));
             } else {
                 let (dot, c) = t.health(s.health());
                 spans.push(Span::styled(dot, t.fg(c)));
@@ -2703,7 +2710,7 @@ impl App {
         let table = Table::new(rows, widths)
             .header(header)
             .block(block)
-            .row_highlight_style(t.selected())
+            .row_highlight_style(t.selected_in(focused))
             .highlight_symbol("▸");
         let mut state = TableState::default().with_selected(self.proc_index());
         f.render_stateful_widget(table, area, &mut state);
@@ -2946,7 +2953,11 @@ impl App {
             if let Some((i, name)) = proc_ {
                 prefix.push(Span::styled(
                     format!("{name:<name_w$} │ "),
-                    t.fg(PROCESS_COLOURS[i % PROCESS_COLOURS.len()]),
+                    if t.mono {
+                        t.bold(t.text)
+                    } else {
+                        t.fg(PROCESS_COLOURS[i % PROCESS_COLOURS.len()])
+                    },
                 ));
             }
             let used: usize = prefix.iter().map(|s| s.content.width()).sum();
@@ -3447,7 +3458,7 @@ mod tests {
 
     #[test]
     fn highlights_every_match_ignoring_case() {
-        let t = DARK;
+        let t = crate::theme::DARK;
         let re = regex::RegexBuilder::new("err")
             .case_insensitive(true)
             .build()
