@@ -222,6 +222,9 @@ struct LogLine {
     at: Option<i64>,
     stream: LogStream,
     text: String,
+    /// The line's level, read once when it arrives: the level filter checks every
+    /// buffered line on every frame.
+    level: crate::loglevel::Level,
 }
 type HttpKey = (PathBuf, String, u16);
 
@@ -606,11 +609,19 @@ fn buffer_html(buf: &ratatui::buffer::Buffer, width: u16, height: u16) -> String
     out
 }
 
+/// How often an idle dashboard redraws (see `event_loop`).
+const IDLE_REDRAW: Duration = Duration::from_secs(1);
+
 fn event_loop(
     terminal: &mut ratatui::DefaultTerminal,
     app: &mut App,
     rx: &Receiver<Msg>,
 ) -> Result<Exit> {
+    // Draw when something changed (a message, a key, the mouse) and otherwise once a
+    // second, for the clocks and spinners: an idle dashboard over a large log history
+    // shouldn't redraw it every 150 ms.
+    let mut dirty = true;
+    let mut drawn = Instant::now();
     loop {
         if TERMINATED.load(std::sync::atomic::Ordering::Relaxed) != 0 {
             return Ok(Exit::Quit);
@@ -618,6 +629,7 @@ fn event_loop(
         for _ in 0..DRAIN_PER_FRAME {
             let Ok(msg) = rx.try_recv() else { break };
             app.handle_msg(msg);
+            dirty = true;
         }
         if app.mouse_changed {
             app.mouse_changed = false;
@@ -631,10 +643,15 @@ fn event_loop(
             app.edit_config = false;
             edit_config(terminal, app);
         }
-        terminal.draw(|f| app.draw(f))?;
-        // The frame may have scrolled to keep the log cursor visible.
-        app.scroll = app.scroll_seen.get();
+        if dirty || drawn.elapsed() >= IDLE_REDRAW {
+            terminal.draw(|f| app.draw(f))?;
+            // The frame may have scrolled to keep the log cursor visible.
+            app.scroll = app.scroll_seen.get();
+            dirty = false;
+            drawn = Instant::now();
+        }
         if event::poll(Duration::from_millis(150))? {
+            dirty = true;
             match event::read()? {
                 Event::Key(key) if key.kind == KeyEventKind::Press => match app.handle_key(key) {
                     // Attach in place, so the selection, scroll and filters are where
@@ -1111,11 +1128,13 @@ impl App {
         while buf.len() >= self.keep {
             buf.pop_front();
         }
+        let level = crate::loglevel::detect(&strip_ansi(&line));
         buf.push_back(LogLine {
             seq,
             at,
             stream,
             text: line,
+            level,
         });
     }
 
@@ -2946,9 +2965,7 @@ impl App {
         let needle = self.search.as_ref().map(|q| q.to_lowercase());
         let keep = |l: &LogLine| {
             self.filter.admits(l.stream)
-                && self
-                    .min_level
-                    .admits(crate::loglevel::detect(&strip_ansi(&l.text)))
+                && self.min_level.admits(l.level)
                 && needle
                     .as_ref()
                     .is_none_or(|n| l.text.to_lowercase().contains(n.as_str()))
@@ -3152,7 +3169,7 @@ impl App {
             let text = crate::loglevel::compact(&raw);
             // Colour by the line's own level, on either stream: Python and many servers
             // write everything, info included, to stderr.
-            let style = match crate::loglevel::detect(&raw) {
+            let style = match l.level {
                 crate::loglevel::Level::Error => t.fg(t.error),
                 crate::loglevel::Level::Warn => t.fg(t.attention),
                 crate::loglevel::Level::Debug => t.muted(),
