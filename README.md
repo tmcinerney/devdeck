@@ -166,7 +166,9 @@ Vim motions and arrow keys both work, and so does the mouse.
 | `f` / `L` | Full-screen logs / stdout, stderr or both |
 | `A` | Logs of every process in the stack together, interleaved in arrival order with coloured names, like `docker compose logs` |
 | `T` | Show when devdeck received each line; lines from before it opened stay blank, since devenv keeps no times |
-| `c` | Clear the logs pane (the selected process, or all with `A`); devenv keeps the log, so `devdeck logs` still shows it |
+| `c` / `C` | Clear the logs pane (the selected process, or the stack with `A`) / every stack's logs; devenv keeps the log, so `devdeck logs` still shows it |
+| `E` | Minimum level: every line, warnings and errors, or errors only. A line's level comes from a JSON `level` field or the first level word in it (`ERROR`, `WARNING:`, `level=debug`); tracebacks and panics count as errors |
+| Log colours | Each line takes its level's colour on either stream: errors red, warnings amber, debug dimmed. JSON lines show as `LEVEL message  key=value`, without their timestamp |
 | `w` | Wrap long log lines (on by default) or cut them at the pane edge |
 | `y` / `Y` in the logs | Copy the lines on screen / every line that passes the filter |
 | `m` | Mouse on or off. Off, the terminal selects text normally; on, hold Shift (Option in some terminals) to select |
@@ -177,7 +179,7 @@ Vim motions and arrow keys both work, and so does the mouse.
 | `O` | Open the process's ports one after another |
 | `W` | Wait until every process in the stack settles, then summarise (`3 ready, 1 gave_up`) |
 | `t` | Show or hide stopped worktrees of the same repos, so `S` can start one |
-| `a` | Hand off to `devenv processes attach` in that stack |
+| `a` | Open `devenv processes attach` for that stack; Ctrl-C there detaches and returns to the dashboard, leaving the processes running |
 | `?`, `q` | Help, quit (stacks keep running) |
 | Mouse | Click a stack, tab, process or pane to select it; the wheel scrolls logs and moves through lists. Drag over log lines to copy them (whole lines, without the other panes). Hold Shift (Option in some terminals) for the terminal's own selection |
 
@@ -194,6 +196,13 @@ Vim motions and arrow keys both work, and so does the mouse.
   `down` and `up -d` run the devenv CLI in the stack's folder. Repeated keys don't
   queue duplicate actions, and a CLI action that runs past two minutes is reported as
   "outcome unknown" rather than failed.
+- **Stack health.** Green when every started process is ready, amber while some are
+  still starting or waiting, red when one has exited, given up or the manager is hung.
+  Processes never started (optional ones, `start.enable = false`) or stopped on purpose don't count, so
+  a stack with its required services up is green.
+- **Names.** A stack is named by its worktree, with the devenv folder beside it when
+  that is a subfolder (`api` + `py`). A stack nested deeper (`stacks/web`) is named by
+  its own folder.
 - **Stack states.** A stack is identified by its runtime folder. It is *hung* when its
   manager is alive but the socket doesn't answer within 1.5 seconds (devdeck keeps the
   last processes it saw), and *folder gone* when the manager's project folder no longer

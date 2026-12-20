@@ -4,13 +4,14 @@ mod config;
 mod demo;
 mod discovery;
 mod health;
+mod loglevel;
 mod protocol;
 mod skill;
 mod theme;
 mod ui;
 
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::Result;
@@ -243,7 +244,7 @@ enum Cmd {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command.unwrap_or(Cmd::Ui) {
-        Cmd::Ui => finish(ui::run(ui::Mode::Dashboard)?),
+        Cmd::Ui => dashboard(),
         Cmd::Ls { all, json } => cli::ls(all, json),
         Cmd::Ps { stack, json } => cli::ps(stack.stack.as_deref(), json),
         Cmd::Logs {
@@ -366,6 +367,42 @@ fn main() -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// The dashboard. `a` lends the terminal to devenv's attach view; leaving it (Ctrl-C,
+/// which only detaches; q does nothing there) comes back here.
+fn dashboard() -> Result<()> {
+    loop {
+        match ui::run(ui::Mode::Dashboard)? {
+            ui::Exit::Quit => return Ok(()),
+            ui::Exit::Attach(root) => attach_and_return(&root)?,
+        }
+    }
+}
+
+/// Run devenv's per-stack view as a child and wait for it.
+fn attach_and_return(root: &Path) -> Result<()> {
+    eprintln!(
+        "devdeck: attaching to {} (Ctrl-C returns to devdeck; processes keep running)",
+        root.display()
+    );
+    // Ctrl-C reaches the whole foreground process group. Ignore it here so only the
+    // child leaves; the child gets the default handler back before exec.
+    // SAFETY: signal() is async-signal-safe, and pre_exec runs only that.
+    let previous = unsafe { libc::signal(libc::SIGINT, libc::SIG_IGN) };
+    let status = unsafe {
+        Command::new(actions::devenv_bin())
+            .args(["processes", "attach"])
+            .current_dir(root)
+            .pre_exec(|| {
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                Ok(())
+            })
+            .status()
+    };
+    unsafe { libc::signal(libc::SIGINT, previous) };
+    status?;
+    Ok(())
 }
 
 fn finish(exit: ui::Exit) -> Result<()> {

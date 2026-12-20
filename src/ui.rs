@@ -10,7 +10,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -214,6 +214,11 @@ struct App {
     /// Attach stream generation per stack; events from older generations are ignored.
     attached: HashMap<PathBuf, u64>,
     attach_gen: u64,
+    /// The lowest log level shown (`E` cycles all, warnings and errors, errors).
+    min_level: crate::loglevel::MinLevel,
+    /// Stacks whose attach stream closed, with the manager pid they had, so the reattach
+    /// can say whether the stack restarted (fresh lines) or only the stream dropped.
+    detached: HashMap<PathBuf, Option<i32>>,
     /// When each process entered its current phase, and whether devdeck saw the change
     /// happen (otherwise the phase is at least that old).
     phase_since: HashMap<LogKey, (Phase, Instant, bool)>,
@@ -593,6 +598,8 @@ impl App {
             times: false,
             attached: HashMap::new(),
             attach_gen: 0,
+            min_level: Default::default(),
+            detached: HashMap::new(),
             phase_since: HashMap::new(),
             inflight: HashSet::new(),
             search: None,
@@ -804,14 +811,24 @@ impl App {
                     self.maybe_check_http();
                 }
                 if self.mode == Mode::Dashboard {
-                    let live: Vec<(PathBuf, PathBuf)> = self
+                    let live: Vec<(PathBuf, PathBuf, Option<i32>)> = self
                         .stacks
                         .iter()
                         .filter(|s| s.reachable())
-                        .filter_map(|s| Some((s.key(), s.socket()?)))
+                        .filter_map(|s| Some((s.key(), s.socket()?, s.pid)))
                         .collect();
-                    for (key, sock) in live {
+                    for (key, sock, pid) in live {
                         if !self.attached.contains_key(&key) {
+                            if let Some(old) = self.detached.remove(&key) {
+                                // Same manager: devenv replays its last lines, some already
+                                // shown. A new manager: everything it replays is new.
+                                let seam = if old == pid {
+                                    "── devdeck reconnected; the last lines above may repeat ──"
+                                } else {
+                                    "── stack restarted ──"
+                                };
+                                self.mark_seam(&key, seam);
+                            }
                             self.attach_gen += 1;
                             self.attached.insert(key.clone(), self.attach_gen);
                             spawn_attach(self.tx.clone(), key, self.attach_gen, sock);
@@ -852,23 +869,15 @@ impl App {
                     return;
                 }
                 // Reattach on the next discovery pass if the stack is still live. Keep the
-                // history: devenv replays only the last 50 lines per stream on attach, so
-                // mark the seam where a few lines may repeat.
+                // history; the seam is marked when the stream comes back.
                 self.attached.remove(&key);
                 self.logs_live.remove(&key);
-                let names: Vec<LogKey> = self
-                    .logs
-                    .keys()
-                    .filter(|(k, _)| k == &key)
-                    .cloned()
-                    .collect();
-                for k in names {
-                    self.push_log(
-                        k,
-                        LogStream::Stdout,
-                        "── devdeck reconnected; the last lines above may repeat ──".into(),
-                    );
-                }
+                let pid = self
+                    .stacks
+                    .iter()
+                    .find(|s| s.key() == key)
+                    .and_then(|s| s.pid);
+                self.detached.insert(key, pid);
             }
             Msg::Http(results) => {
                 self.http_running = false;
@@ -1053,6 +1062,7 @@ impl App {
             }
             KeyCode::Char('W') => self.proc_wait(),
             KeyCode::Char('c') => self.clear_logs(),
+            KeyCode::Char('C') => self.clear_all_logs(),
             KeyCode::Char('A') => {
                 self.all_logs = !self.all_logs;
                 self.scroll = 0;
@@ -1125,6 +1135,10 @@ impl App {
                 self.scroll = 0;
             }
             KeyCode::Char('L') => self.filter = self.filter.next(),
+            KeyCode::Char('E') => {
+                self.min_level = self.min_level.next();
+                self.scroll = 0;
+            }
             KeyCode::Char('a') => return self.stack().map(|s| Exit::Attach(s.root.clone())),
             KeyCode::Char('r') => self.proc_action(Action::Restart),
             KeyCode::Char('s') => self.proc_action(Action::Stop),
@@ -1577,6 +1591,28 @@ impl App {
     /// Clear the logs pane, like a terminal's clear: the selected process, or every process
     /// with `A`. Only devdeck's copy goes; devenv keeps its own, and `devdeck logs` still
     /// reads it.
+    /// Put a marker line in every log buffer of one stack.
+    fn mark_seam(&mut self, key: &Path, text: &str) {
+        let names: Vec<LogKey> = self
+            .logs
+            .keys()
+            .filter(|(k, _)| k == key)
+            .cloned()
+            .collect();
+        for k in names {
+            self.push_log(k, LogStream::Stdout, text.into());
+        }
+    }
+
+    /// Clear every stack's log panes.
+    fn clear_all_logs(&mut self) {
+        for buf in self.logs.values_mut() {
+            buf.clear();
+        }
+        self.scroll = 0;
+        self.set_status("cleared every stack's logs; devenv keeps them", false);
+    }
+
     fn clear_logs(&mut self) {
         let Some(s) = self.stack() else { return };
         let key = s.key();
@@ -1849,6 +1885,8 @@ impl App {
                 ("f", "full logs"),
                 ("A", "all logs"),
                 ("Y", "copy logs"),
+                ("c", "clear"),
+                ("E", "errors"),
                 ("a", "attach"),
                 ("D", "down"),
                 ("q", "quit"),
@@ -2240,6 +2278,9 @@ impl App {
         let needle = self.search.as_ref().map(|q| q.to_lowercase());
         let keep = |l: &LogLine| {
             self.filter.admits(l.stream)
+                && self
+                    .min_level
+                    .admits(crate::loglevel::detect(&strip_ansi(&l.text)))
                 && needle
                     .as_ref()
                     .is_none_or(|n| l.text.to_lowercase().contains(n.as_str()))
@@ -2313,8 +2354,9 @@ impl App {
             None => String::new(),
         };
         let title = format!(
-            " Logs · {label} · {}{search} · {follow} ",
-            self.filter.label()
+            " Logs · {label} · {}{}{search} · {follow} ",
+            self.filter.label(),
+            self.min_level.label()
         );
         let block = Block::bordered()
             .title(Span::styled(
@@ -2368,10 +2410,14 @@ impl App {
             .unwrap_or(0);
         let mut rows: Vec<(usize, Line)> = Vec::new();
         for (idx, (proc_, l)) in lines[lines.len() - take..].iter().enumerate() {
-            let text = strip_ansi(&l.text);
-            let style = match l.stream {
-                LogStream::Stderr if looks_bad(&text) => t.fg(t.error),
-                LogStream::Stderr if looks_warn(&text) => t.fg(t.attention),
+            let raw = strip_ansi(&l.text);
+            let text = crate::loglevel::compact(&raw);
+            // Colour by the line's own level, on either stream: Python and many servers
+            // write everything, info included, to stderr.
+            let style = match crate::loglevel::detect(&raw) {
+                crate::loglevel::Level::Error => t.fg(t.error),
+                crate::loglevel::Level::Warn => t.fg(t.attention),
+                crate::loglevel::Level::Debug => t.muted(),
                 _ => t.fg(t.text),
             };
             let mut prefix: Vec<Span> = Vec::new();
@@ -2514,7 +2560,12 @@ impl App {
             ),
             ("drag in the logs", "select whole lines and copy them"),
             ("w", "wrap long log lines on or off"),
-            ("c", "clear the logs pane (devenv keeps the log)"),
+            (
+                "c",
+                "clear the logs pane: the process, or the stack with A (devenv keeps the log)",
+            ),
+            ("C", "clear every stack's logs"),
+            ("E", "show every level, warnings and errors, or errors only"),
             ("A", "logs of every process in the stack, interleaved"),
             ("T", "show when devdeck received each line"),
             ("m", "mouse on or off (off: drag to select text)"),
@@ -2529,7 +2580,7 @@ impl App {
             ("O", "open the process's ports one by one"),
             ("W", "wait until every process settles, then summarise"),
             ("t", "show or hide stopped worktrees you can start"),
-            ("a", "hand off to devenv processes attach"),
+            ("a", "devenv processes attach (q returns here)"),
             (
                 "mouse",
                 "click to select, wheel to scroll; Shift-drag selects text",
@@ -2678,19 +2729,6 @@ fn tilde(p: &std::path::Path) -> String {
         Ok(home) if s.starts_with(&home) => format!("~{}", &s[home.len()..]),
         _ => s,
     }
-}
-
-fn looks_bad(line: &str) -> bool {
-    let l = line.to_ascii_lowercase();
-    l.contains("error")
-        || l.contains("traceback")
-        || l.contains("panic")
-        || l.contains("fatal")
-        || l.contains("exception")
-}
-
-fn looks_warn(line: &str) -> bool {
-    line.to_ascii_lowercase().contains("warn")
 }
 
 /// Drop ANSI escape sequences so coloured process output doesn't corrupt the layout.
@@ -2980,8 +3018,11 @@ mod tests {
         app.handle_msg(Msg::Attach(key.clone(), 2, log("new")));
         let buf = &app.logs[&(key.clone(), "web".to_string())];
         assert_eq!(buf.len(), 1);
-        // A closed stream keeps history and marks the seam.
+        // A closed stream keeps history; the seam is marked when it reattaches.
         app.handle_msg(Msg::AttachClosed(key.clone(), 2));
+        assert_eq!(app.logs[&(key.clone(), "web".to_string())].len(), 1);
+        assert!(app.detached.contains_key(&key));
+        app.mark_seam(&key, "── stack restarted ──");
         assert_eq!(app.logs[&(key, "web".to_string())].len(), 2);
     }
 
