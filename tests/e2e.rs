@@ -331,6 +331,14 @@ fn tasks_list_lazily_run_in_the_overlay_and_esc_returns() {
         !screen.contains("devenv:enterShell"),
         "devenv's own tasks are hidden:\n{screen}"
     );
+    // One Enter picks the task; the second runs it.
+    t.keys(&["Enter"]);
+    t.wait_for("enter again runs app:build");
+    assert_eq!(
+        t.calls().trim(),
+        "tasks list --json",
+        "one Enter ran a task"
+    );
     t.keys(&["Enter"]);
     let screen = t.wait_for("app:build done in");
     assert!(screen.contains("FAKE-TASK-OUTPUT"), "{screen}");

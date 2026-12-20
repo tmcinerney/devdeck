@@ -213,6 +213,24 @@ fn task_overlay_waits_for_devenv_then_lists_declared_tasks() {
 fn task_run_shows_output_and_how_it_ended() {
     let mut app = launcher();
     with_tasks(&mut app, &[("shop:seed", "Load sample data")]);
+    // One Enter only picks the task; it says what a second one would run.
+    keys(&mut app, "\n");
+    match &app.panel {
+        Some(panels::Panel::Tasks(t)) => assert!(t.run.is_none(), "one Enter ran a task"),
+        _ => panic!("closed"),
+    }
+    let status = app
+        .status
+        .as_ref()
+        .map(|(_, t, _)| t.clone())
+        .unwrap_or_default();
+    assert!(status.contains("enter again runs shop:seed"), "{status}");
+    // Another key cancels; Enter, Enter runs it.
+    keys(&mut app, "j\n");
+    match &app.panel {
+        Some(panels::Panel::Tasks(t)) => assert!(t.run.is_none(), "j didn't cancel"),
+        _ => panic!("closed"),
+    }
     keys(&mut app, "\n");
     let generation = match &app.panel {
         Some(panels::Panel::Tasks(t)) => t.run.as_ref().unwrap().generation,
@@ -244,7 +262,7 @@ fn task_run_shows_output_and_how_it_ended() {
 fn task_finishing_after_the_overlay_closed_says_so() {
     let mut app = launcher();
     with_tasks(&mut app, &[("shop:seed", "Load sample data")]);
-    keys(&mut app, "\n\x1b");
+    keys(&mut app, "\n\n\x1b");
     app.handle_msg(Msg::Panel(panels::PanelMsg::Done(
         99,
         "api".into(),

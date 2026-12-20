@@ -204,7 +204,7 @@ Vim motions and arrow keys both work, and so does the mouse.
 | `O` | Open the process's ports one after another |
 | `W` | Wait until every process in the stack settles, then summarise (`3 ready, 1 gave_up`) |
 | `t` | Show or hide stopped stacks (folders devenv is allowed in, other worktrees of the same repos), so `S` can start one. With nothing running they are always shown |
-| `b` | The stack's tasks (`devenv tasks list`, cached until its devenv files change): `enter` runs one and shows its output, `r` re-reads, `a` adds devenv's own |
+| `b` | The stack's tasks (`devenv tasks list`, cached until its devenv files change): `enter` picks one and `enter` again runs it and shows its output, `r` re-reads, `a` adds devenv's own |
 | `B` | Every worktree of each repo with a stack, grouped by repo: branch against main (`+3 −12`), last commit, flags (`merged`, `idle 21d`, `changes`) and stacks. `enter` goes to its stack, `S` starts it |
 | `P` | Every port of every running stack, sorted by port: clashes (two processes on one port) and stopped processes whose port is taken. `enter` goes to the process, `o` opens it |
 | `U` | CPU and memory of every running process and stack, refreshed every 2 s. A process counts every process it started |

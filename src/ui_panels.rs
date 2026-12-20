@@ -107,6 +107,9 @@ pub(super) struct Tasks {
     pub(super) sel: usize,
     pub(super) request: u64,
     pub(super) run: Option<Run>,
+    /// The task a first Enter picked; a second Enter runs it. Tasks are whatever the
+    /// stack declares (migrations, seeds, resets), so one keypress never runs one.
+    pub(super) armed: Option<String>,
 }
 
 pub(super) struct Run {
@@ -174,7 +177,7 @@ pub(super) fn hints(p: &Panel) -> Vec<(&'static str, String)> {
         Panel::Tasks(t) => {
             let mut out = Vec::new();
             if !t.shown().is_empty() {
-                out.push(h("enter", "run"));
+                out.push(h("enter", if t.armed.is_some() { "run it" } else { "run" }));
                 out.push(h("j/k", "move"));
             }
             out.push(h("r", "re-read"));
@@ -204,6 +207,7 @@ impl App {
             sel: 0,
             request: 0,
             run: None,
+            armed: None,
         };
         self.request_tasks(&mut t, false);
         self.panel = Some(Panel::Tasks(Box::new(t)));
@@ -335,6 +339,7 @@ impl App {
             None => return None,
         };
         let n = t.shown().len();
+        let armed = t.armed.take();
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('b') => return None,
             KeyCode::Down | KeyCode::Char('j') if n > 0 => t.sel = (t.sel + 1).min(n - 1),
@@ -350,7 +355,16 @@ impl App {
                 if t.run.as_ref().is_some_and(|r| r.done.is_none()) {
                     self.set_status("a task is already running here; wait for it", true);
                 } else if let Some(task) = t.shown().get(t.sel).map(|t| t.name.clone()) {
-                    t.run = Some(self.start_task(&t, task));
+                    if armed.as_deref() == Some(task.as_str()) {
+                        self.status = None;
+                        t.run = Some(self.start_task(&t, task));
+                    } else {
+                        self.set_status(
+                            format!("enter again runs {task} in {}; any other key cancels", t.id),
+                            false,
+                        );
+                        t.armed = Some(task);
+                    }
                 }
             }
             _ => {}
