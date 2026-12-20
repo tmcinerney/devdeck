@@ -4,6 +4,7 @@ mod config;
 mod demo;
 mod discovery;
 mod health;
+mod loglevel;
 mod protocol;
 mod skill;
 mod theme;

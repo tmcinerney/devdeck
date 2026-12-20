@@ -166,7 +166,9 @@ Vim motions and arrow keys both work, and so does the mouse.
 | `f` / `L` | Full-screen logs / stdout, stderr or both |
 | `A` | Logs of every process in the stack together, interleaved in arrival order with coloured names, like `docker compose logs` |
 | `T` | Show when devdeck received each line; lines from before it opened stay blank, since devenv keeps no times |
-| `c` | Clear the logs pane (the selected process, or all with `A`); devenv keeps the log, so `devdeck logs` still shows it |
+| `c` / `C` | Clear the logs pane (the selected process, or the stack with `A`) / every stack's logs; devenv keeps the log, so `devdeck logs` still shows it |
+| `E` | Minimum level: every line, warnings and errors, or errors only. A line's level comes from a JSON `level` field or the first level word in it (`ERROR`, `WARNING:`, `level=debug`); tracebacks and panics count as errors |
+| Log colours | Each line takes its level's colour on either stream: errors red, warnings amber, debug dimmed. JSON lines show as `LEVEL message  key=value`, without their timestamp |
 | `w` | Wrap long log lines (on by default) or cut them at the pane edge |
 | `y` / `Y` in the logs | Copy the lines on screen / every line that passes the filter |
 | `m` | Mouse on or off. Off, the terminal selects text normally; on, hold Shift (Option in some terminals) to select |

@@ -214,6 +214,8 @@ struct App {
     /// Attach stream generation per stack; events from older generations are ignored.
     attached: HashMap<PathBuf, u64>,
     attach_gen: u64,
+    /// The lowest log level shown (`E` cycles all, warnings and errors, errors).
+    min_level: crate::loglevel::MinLevel,
     /// Stacks whose attach stream closed, with the manager pid they had, so the reattach
     /// can say whether the stack restarted (fresh lines) or only the stream dropped.
     detached: HashMap<PathBuf, Option<i32>>,
@@ -596,6 +598,7 @@ impl App {
             times: false,
             attached: HashMap::new(),
             attach_gen: 0,
+            min_level: Default::default(),
             detached: HashMap::new(),
             phase_since: HashMap::new(),
             inflight: HashSet::new(),
@@ -1132,6 +1135,10 @@ impl App {
                 self.scroll = 0;
             }
             KeyCode::Char('L') => self.filter = self.filter.next(),
+            KeyCode::Char('E') => {
+                self.min_level = self.min_level.next();
+                self.scroll = 0;
+            }
             KeyCode::Char('a') => return self.stack().map(|s| Exit::Attach(s.root.clone())),
             KeyCode::Char('r') => self.proc_action(Action::Restart),
             KeyCode::Char('s') => self.proc_action(Action::Stop),
@@ -1879,6 +1886,7 @@ impl App {
                 ("A", "all logs"),
                 ("Y", "copy logs"),
                 ("c", "clear"),
+                ("E", "errors"),
                 ("a", "attach"),
                 ("D", "down"),
                 ("q", "quit"),
@@ -2270,6 +2278,9 @@ impl App {
         let needle = self.search.as_ref().map(|q| q.to_lowercase());
         let keep = |l: &LogLine| {
             self.filter.admits(l.stream)
+                && self
+                    .min_level
+                    .admits(crate::loglevel::detect(&strip_ansi(&l.text)))
                 && needle
                     .as_ref()
                     .is_none_or(|n| l.text.to_lowercase().contains(n.as_str()))
@@ -2343,8 +2354,9 @@ impl App {
             None => String::new(),
         };
         let title = format!(
-            " Logs · {label} · {}{search} · {follow} ",
-            self.filter.label()
+            " Logs · {label} · {}{}{search} · {follow} ",
+            self.filter.label(),
+            self.min_level.label()
         );
         let block = Block::bordered()
             .title(Span::styled(
@@ -2398,10 +2410,14 @@ impl App {
             .unwrap_or(0);
         let mut rows: Vec<(usize, Line)> = Vec::new();
         for (idx, (proc_, l)) in lines[lines.len() - take..].iter().enumerate() {
-            let text = strip_ansi(&l.text);
-            let style = match l.stream {
-                LogStream::Stderr if looks_bad(&text) => t.fg(t.error),
-                LogStream::Stderr if looks_warn(&text) => t.fg(t.attention),
+            let raw = strip_ansi(&l.text);
+            let text = crate::loglevel::compact(&raw);
+            // Colour by the line's own level, on either stream: Python and many servers
+            // write everything, info included, to stderr.
+            let style = match crate::loglevel::detect(&raw) {
+                crate::loglevel::Level::Error => t.fg(t.error),
+                crate::loglevel::Level::Warn => t.fg(t.attention),
+                crate::loglevel::Level::Debug => t.muted(),
                 _ => t.fg(t.text),
             };
             let mut prefix: Vec<Span> = Vec::new();
@@ -2549,6 +2565,7 @@ impl App {
                 "clear the logs pane: the process, or the stack with A (devenv keeps the log)",
             ),
             ("C", "clear every stack's logs"),
+            ("E", "show every level, warnings and errors, or errors only"),
             ("A", "logs of every process in the stack, interleaved"),
             ("T", "show when devdeck received each line"),
             ("m", "mouse on or off (off: drag to select text)"),
@@ -2712,19 +2729,6 @@ fn tilde(p: &std::path::Path) -> String {
         Ok(home) if s.starts_with(&home) => format!("~{}", &s[home.len()..]),
         _ => s,
     }
-}
-
-fn looks_bad(line: &str) -> bool {
-    let l = line.to_ascii_lowercase();
-    l.contains("error")
-        || l.contains("traceback")
-        || l.contains("panic")
-        || l.contains("fatal")
-        || l.contains("exception")
-}
-
-fn looks_warn(line: &str) -> bool {
-    line.to_ascii_lowercase().contains("warn")
 }
 
 /// Drop ANSI escape sequences so coloured process output doesn't corrupt the layout.
