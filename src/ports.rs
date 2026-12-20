@@ -3,7 +3,6 @@
 //! whose port another stack now holds (it would fail to start), and a port held by a
 //! program outside devenv.
 
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -101,8 +100,7 @@ pub fn probe(rows: &mut [PortRow]) {
         .iter_mut()
         .filter(|r| !r.running && r.held_by.is_none())
     {
-        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, r.port));
-        if TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok() {
+        if crate::health::connect_local(r.port, Duration::from_millis(150)).is_some() {
             r.held_by = Some("another program".into());
         }
     }

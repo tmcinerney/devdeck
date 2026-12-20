@@ -30,9 +30,20 @@ impl Http {
     }
 }
 
+/// Connect to a port on this machine over IPv4, then IPv6: Node 17+ and Vite bind
+/// `localhost` to ::1 only on many Macs, so 127.0.0.1 alone reports a healthy server
+/// as refused.
+pub fn connect_local(port: u16, timeout: Duration) -> Option<TcpStream> {
+    [
+        SocketAddr::from(([127, 0, 0, 1], port)),
+        SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port)),
+    ]
+    .iter()
+    .find_map(|a| TcpStream::connect_timeout(a, timeout).ok())
+}
+
 pub fn check(port: u16, path: &str, timeout: Duration) -> Http {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, timeout) else {
+    let Some(mut stream) = connect_local(port, timeout) else {
         return Http::Refused;
     };
     let _ = stream.set_read_timeout(Some(timeout));
@@ -103,5 +114,22 @@ mod tests {
             .unwrap()
             .port();
         assert_eq!(check(port, "/", Duration::from_millis(800)), Http::Refused);
+    }
+
+    #[test]
+    fn a_server_listening_only_on_ipv6_localhost_is_seen() {
+        use std::io::Write;
+        let Ok(listener) = std::net::TcpListener::bind("[::1]:0") else {
+            return; // no IPv6 loopback here
+        };
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut c, _)) = listener.accept() {
+                let mut buf = [0u8; 256];
+                let _ = std::io::Read::read(&mut c, &mut buf);
+                let _ = c.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+            }
+        });
+        assert_eq!(check(port, "/", Duration::from_secs(2)), Http::Status(200));
     }
 }
