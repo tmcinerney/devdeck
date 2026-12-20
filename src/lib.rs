@@ -13,6 +13,7 @@ pub mod health;
 pub mod jump;
 pub mod launcher;
 pub mod loglevel;
+pub mod mcp;
 pub mod ports;
 pub mod protocol;
 pub mod resources;

@@ -84,6 +84,7 @@ people. Every listing takes `--json`, and a failed action exits non-zero.
 | `devdeck tasks [-a]` | Tasks a stack declares, running or not (cached until its devenv files change) |
 | `devdeck run TASK` | `devenv tasks run TASK` in the stack's folder; `--dry-run` prints the command (so do `up` and `down`) |
 | `devdeck shell [-s STACK] [-- CMD…]` | `devenv shell` in the stack's folder (behind its group's launch prefix), or one command in its environment |
+| `devdeck mcp` | A Model Context Protocol server on stdin/stdout (see [For AI agents](#for-ai-agents)) |
 | `devdeck edit [-s STACK]` | Open the stack's folder in the editor (`editor` setting, else `$VISUAL`/`$EDITOR`) |
 | `devdeck ps [-s STACK] [-u]` | Processes with phase, restarts and ports; `-u` adds CPU and memory per process and per stack |
 | `devdeck logs [PROCESS...] [-n 100] [-f] [-g REGEX] [-i] [-v] [-C N] [--json]` | Recent output, filtered; `-f` follows. No process means the whole stack |
@@ -149,6 +150,18 @@ help text, so it can't drift from the binary.
 `devdeck skill --install ~/.claude/skills` writes a small `devdeck/SKILL.md` with the
 trigger description and one instruction: run `devdeck skill`. The installed file never
 needs updating; what the agent reads always comes from the installed devdeck.
+
+For agents without a shell, or that prefer tools, `devdeck mcp` is a Model Context
+Protocol server on stdin/stdout. Its tools mirror the commands (`list_stacks`,
+`list_processes`, `read_logs`, `restart_processes`, `stop_processes`,
+`start_processes`, `wait_until_ready`, `start_stack`, `stop_stack`, `list_tasks`,
+`run_task`, `list_ports`, `list_worktrees`) and run them with `--json`, so they behave
+exactly as documented. Only the two `stop_` tools are marked destructive.
+
+```sh
+claude mcp add devdeck -- devdeck mcp
+codex mcp add devdeck -- devdeck mcp
+```
 
 ## Keys
 

@@ -262,6 +262,10 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Serve the Model Context Protocol on stdin/stdout, so an agent can list stacks and
+    /// processes, read logs, start, stop and restart, wait until ready, run tasks and check
+    /// ports without a shell. Register it with e.g. `claude mcp add devdeck -- devdeck mcp`.
+    Mcp,
     /// Show the settings in effect and where each came from.
     Config {
         /// Write a commented config file with every setting, if none exists.

@@ -91,6 +91,7 @@ fn main() -> Result<()> {
             refresh,
             json,
         } => launcher::list_cmd(stack.stack.as_deref(), all, refresh, json),
+        Cmd::Mcp => devdeck::mcp::serve(),
         Cmd::Shell {
             stack,
             dry_run,
