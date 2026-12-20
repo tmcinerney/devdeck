@@ -712,7 +712,10 @@ fn spawn_attach(
         };
         let send = |ev| tx.send(Msg::Attach(key.clone(), generation, ev)).is_ok();
         if let Ok(mut events) = protocol::attach(&socket) {
-            if history > 0 {
+            // Even without history, collect devenv's replay so its lines land before the
+            // snapshot as history: `T` leaves them blank instead of stamping them with the
+            // time devdeck reconnected.
+            {
                 let Some(Ok(first)) = events.next() else {
                     let _ = tx.send(Msg::AttachClosed(key, generation));
                     return;

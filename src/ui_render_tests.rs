@@ -647,3 +647,49 @@ fn cut_lines_scroll_sideways_with_the_arrows() {
     app.handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
     assert_eq!(app.focus, Focus::Processes);
 }
+
+#[test]
+fn times_are_blank_for_history_and_replay_and_set_for_live_lines() {
+    for history in [0, 400] {
+        let dir = tempfile::tempdir().unwrap();
+        let read: Vec<String> = (1..=10).map(|i| format!("line {i}")).collect();
+        let sock = fake_manager(dir.path(), read, vec!["line 9", "line 10"]);
+        let (tx, rx) = mpsc::sync_channel(QUEUE);
+        spawn_attach(tx, PathBuf::from("/fake"), 1, sock, history);
+        let mut app = app_stack();
+        app.logs.clear();
+        let key = app.stacks[0].key();
+        app.attached.insert(key.clone(), 1);
+        app.logs_live.remove(&key);
+        let until = Instant::now() + Duration::from_secs(10);
+        while !app.logs_live.contains(&key) && Instant::now() < until {
+            if let Ok(msg) = rx.recv_timeout(Duration::from_millis(100)) {
+                app.handle_msg(match msg {
+                    Msg::Backlog(_, g, l) => Msg::Backlog(key.clone(), g, l),
+                    Msg::Attach(_, g, e) => Msg::Attach(key.clone(), g, e),
+                    other => other,
+                });
+            }
+        }
+        // A line that arrives now is live.
+        app.handle_msg(Msg::Attach(
+            key.clone(),
+            1,
+            AttachEvent::Log {
+                name: "api".into(),
+                stream: LogStream::Stdout,
+                line: "fresh".into(),
+            },
+        ));
+        let buf = &app.logs[&(key.clone(), "api".to_string())];
+        let (old, new): (Vec<_>, Vec<_>) = buf.iter().partition(|l| l.text != "fresh");
+        assert!(!old.is_empty(), "history {history}: nothing loaded");
+        assert!(
+            old.iter().all(|l| l.at.is_none()),
+            "history {history}: stamped"
+        );
+        assert!(new[0].at.is_some(), "live line has a time");
+        let expect = if history == 0 { 2 } else { 10 };
+        assert_eq!(old.len(), expect, "history {history}");
+    }
+}
