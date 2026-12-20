@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.2](https://github.com/tmcinerney/devdeck/compare/v0.6.1...v0.6.2) (2026-12-20)
+
+
+### Bug fixes
+
+* the pid-file test runs without /bin/sleep, as in the Nix build sandbox ([f6dea0c](https://github.com/tmcinerney/devdeck/commit/f6dea0c43d8dfb93a549a588de0aa2d7382a083d))
+
 ## [0.6.1](https://github.com/tmcinerney/devdeck/compare/v0.6.0...v0.6.1) (2026-12-20)
 
 
