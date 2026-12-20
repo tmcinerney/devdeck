@@ -39,6 +39,17 @@ pub struct Target {
     pub socket: Option<PathBuf>,
     /// Put in front of `devenv` (the stack's group's `launch_prefix`).
     pub prefix: Vec<String>,
+    /// Another stack (a second devenv profile) runs from the same folder: devenv's CLI
+    /// there acts on whichever profile it picks, so CLI actions are refused.
+    pub shared_folder: bool,
+}
+
+/// Why the devenv CLI can't be pointed at one of several stacks in a folder.
+pub fn shared_folder_error(root: &Path) -> String {
+    format!(
+        "more than one devenv profile runs in {}; devenv's CLI there would act on the profile it picks, which may not be this one. Run `devenv -P <profile> …` there yourself",
+        root.display()
+    )
 }
 
 impl Target {
@@ -47,6 +58,7 @@ impl Target {
             root: stack.root.clone(),
             socket: stack.socket(),
             prefix: crate::groups::launch_prefix(stack),
+            shared_folder: stack.profile.is_some(),
         }
     }
 }
@@ -198,6 +210,9 @@ pub fn run(target: &Target, action: &Action) -> Result<String> {
             }
             let summary: Vec<String> = counts.iter().map(|(k, v)| format!("{v} {k}")).collect();
             Ok(format!("settled: {}", summary.join(", ")))
+        }
+        Action::Down | Action::Up if target.shared_folder => {
+            bail!(shared_folder_error(&target.root))
         }
         Action::Down | Action::Up => run_cli(&target.root, &target.prefix, action),
     }
@@ -446,6 +461,7 @@ mod tests {
             root: dir.path().into(),
             socket: Some(procs.join("native.sock")),
             prefix: Vec::new(),
+            shared_folder: false,
         };
         let err = run(&target, &Action::Terminate(pid)).unwrap_err();
         assert!(

@@ -225,7 +225,9 @@ Vim motions and arrow keys both work, and so does the mouse.
   stack for status changes and log lines.
 - **Process actions** (restart, stop, start) go straight to the stack's socket, so they
   reach the exact manager on screen even when two devenv profiles share a folder.
-  `down` and `up -d` run the devenv CLI in the stack's folder. Repeated keys don't
+  `down`, `up -d` and attach run the devenv CLI in the stack's folder, so when two
+  profiles share a folder devdeck refuses them (the CLI would pick a profile itself)
+  and says to run `devenv -P <profile> …` there. Repeated keys don't
   queue duplicate actions, and a CLI action that runs past two minutes is reported as
   "outcome unknown" rather than failed.
 - **Stack health.** Green when every started process is ready, amber while some are

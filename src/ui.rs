@@ -1176,6 +1176,18 @@ impl App {
         });
     }
 
+    /// Attach to the selected stack, unless it shares its folder with another profile:
+    /// `devenv processes attach` there would pick a profile itself.
+    fn attach_exit(&mut self) -> Option<Exit> {
+        let s = self.stack()?;
+        if s.profile.is_some() {
+            let why = crate::actions::shared_folder_error(&s.root);
+            self.set_status(why, true);
+            return None;
+        }
+        Some(Exit::Attach(s.root.clone()))
+    }
+
     fn set_status(&mut self, text: impl Into<String>, error: bool) {
         self.status = Some((Instant::now(), text.into(), error));
     }
@@ -1646,7 +1658,7 @@ impl App {
                 self.min_level = self.min_level.next();
                 self.scroll = 0;
             }
-            KeyCode::Char('a') => return self.stack().map(|s| Exit::Attach(s.root.clone())),
+            KeyCode::Char('a') => return self.attach_exit(),
             KeyCode::Char('!') => {
                 return self.stack().map(|s| Exit::Run(crate::jump::shell(s, &[])));
             }
@@ -1747,7 +1759,7 @@ impl App {
             KeyCode::Enter => {
                 let s = self.stack()?;
                 if s.reachable() && !s.orphan {
-                    return Some(Exit::Attach(s.root.clone()));
+                    return self.attach_exit();
                 }
                 if s.live {
                     let why = if s.orphan {

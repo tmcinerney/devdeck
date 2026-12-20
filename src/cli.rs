@@ -836,6 +836,9 @@ pub fn attach_root(stack: &str) -> Result<PathBuf> {
     if s.orphan || !s.reachable() {
         bail!("can't attach to {}: it is {}", s.id(), state_label(s));
     }
+    if s.profile.is_some() {
+        bail!(crate::actions::shared_folder_error(&s.root));
+    }
     Ok(s.root.clone())
 }
 

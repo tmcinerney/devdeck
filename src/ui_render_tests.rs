@@ -786,6 +786,7 @@ fn a_failed_action_shows_its_cause_not_just_what_was_tried() {
         root: dir.path().to_path_buf(),
         socket: None,
         prefix: vec!["/nonexistent/devenv-wrapper".into()],
+        shared_folder: false,
     };
     app.run_action(target, crate::actions::Action::Up);
     let msg = rx.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -933,4 +934,22 @@ fn messages_keep_flowing_while_a_child_has_the_terminal() {
         finished_first,
         "the producer stalled while the terminal was lent"
     );
+}
+
+#[test]
+fn a_stack_sharing_its_folder_with_another_profile_refuses_attach_and_down() {
+    let mut app = app_stack();
+    app.stacks[0].profile = Some("devenv-0a1b2c".into());
+    assert!(
+        app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE))
+            .is_none()
+    );
+    let status = footer(&app, 200);
+    assert!(
+        status.contains("more than one devenv profile runs in"),
+        "{status}"
+    );
+    let target = crate::actions::Target::of(&app.stacks[0]);
+    let err = crate::actions::run(&target, &crate::actions::Action::Down).unwrap_err();
+    assert!(err.to_string().contains("devenv -P <profile>"), "{err}");
 }
