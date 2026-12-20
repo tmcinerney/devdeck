@@ -70,6 +70,8 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("y", "copy the process's URL"),
             ("W", "wait until every process settles"),
             ("a", "devenv processes attach (Ctrl-C returns)"),
+            ("!", "a shell in the stack's environment (exit returns)"),
+            ("i", "open the stack's folder in the editor"),
             ("b", "the stack's tasks: list and run them"),
             ("B", "every worktree: branch vs main, idle, merged"),
             ("P", "every port of every stack, with clashes"),
@@ -124,6 +126,8 @@ pub enum Mode {
 pub enum Exit {
     Quit,
     Attach(PathBuf),
+    /// Lend the terminal to a command (a shell in the stack's env, an editor).
+    Run(crate::jump::Handover),
 }
 
 enum Msg {
@@ -606,6 +610,9 @@ fn event_loop(
                     Some(Exit::Attach(root)) if app.mode == Mode::Dashboard => {
                         attach_here(terminal, app, &root);
                     }
+                    Some(Exit::Run(h)) if app.mode == Mode::Dashboard => {
+                        run_here(terminal, app, &h);
+                    }
                     Some(exit) => return Ok(exit),
                     None => {}
                 },
@@ -634,6 +641,22 @@ fn attach_here(terminal: &mut ratatui::DefaultTerminal, app: &mut App, root: &Pa
     match result {
         Ok(()) => app.set_status("back from attach; the stack keeps running", false),
         Err(e) => app.set_status(format!("attach failed: {e}"), true),
+    }
+}
+
+/// Lend the terminal to a command, then take it back with the dashboard as it was.
+fn run_here(terminal: &mut ratatui::DefaultTerminal, app: &mut App, h: &crate::jump::Handover) {
+    let _ = crossterm::execute!(std::io::stdout(), DisableMouseCapture);
+    ratatui::restore();
+    let result = crate::jump::hand_over(h);
+    *terminal = ratatui::init();
+    if app.mouse {
+        let _ = crossterm::execute!(std::io::stdout(), EnableMouseCapture);
+    }
+    let _ = terminal.clear();
+    match result {
+        Ok(_) => app.set_status(format!("back from {}", h.what), false),
+        Err(e) => app.set_status(format!("{}: {e:#}", h.what), true),
     }
 }
 
@@ -1511,6 +1534,10 @@ impl App {
                 self.scroll = 0;
             }
             KeyCode::Char('a') => return self.stack().map(|s| Exit::Attach(s.root.clone())),
+            KeyCode::Char('!') => {
+                return self.stack().map(|s| Exit::Run(crate::jump::shell(s, &[])));
+            }
+            KeyCode::Char('i') => return self.edit_stack(),
             KeyCode::Char('r') => self.proc_action(Action::Restart),
             KeyCode::Char('s') => self.proc_action(Action::Stop),
             KeyCode::Char('S') => self.start(),
@@ -2087,6 +2114,27 @@ impl App {
             Ok(m) => self.set_status(format!("{} ({}/{n}): {m}", b.name, i + 1), false),
             Err(e) => self.set_status(format!("{e:#}"), true),
         }
+    }
+
+    /// `i`: the stack's folder in the editor: a configured GUI editor starts on its
+    /// own; $VISUAL/$EDITOR borrows the terminal.
+    fn edit_stack(&mut self) -> Option<Exit> {
+        let s = self.stack()?.clone();
+        match crate::jump::edit(&s) {
+            crate::jump::Edit::Handover(h) => return Some(Exit::Run(h)),
+            crate::jump::Edit::Started(cmd) => {
+                let started = if cfg!(test) {
+                    Ok(())
+                } else {
+                    crate::jump::start_detached(&cmd, &s.root)
+                };
+                match started {
+                    Ok(()) => self.set_status(format!("opened {} in {cmd}", s.id()), false),
+                    Err(e) => self.set_status(format!("{e:#}"), true),
+                }
+            }
+        }
+        None
     }
 
     fn open(&mut self, copy_only: bool) {

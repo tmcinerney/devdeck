@@ -202,6 +202,23 @@ pub enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Open a shell in a stack's environment (`devenv shell` in its folder, behind its
+    /// group's launch prefix), or run one command in it: `devdeck shell -s api -- pytest`.
+    Shell {
+        #[command(flatten)]
+        stack: StackArg,
+        /// Print the devenv command instead of running it.
+        #[arg(long)]
+        dry_run: bool,
+        /// A command to run in the environment instead of an interactive shell.
+        #[arg(last = true)]
+        cmd: Vec<String>,
+    },
+    /// Open a stack's folder in the editor (config `editor`, else $VISUAL or $EDITOR).
+    Edit {
+        #[command(flatten)]
+        stack: StackArg,
+    },
     /// Shut a stack down (`devenv processes down`): its processes and its manager.
     Down {
         /// Stacks to shut down; omit for the current folder's stack.

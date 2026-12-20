@@ -18,6 +18,7 @@ struct File {
     devenv: Option<String>,
     notify: Option<bool>,
     notify_via: Option<String>,
+    editor: Option<String>,
     worktrees: Option<bool>,
     available: Option<bool>,
     stuck_after_secs: Option<u64>,
@@ -64,6 +65,8 @@ pub struct Config {
     pub notify: bool,
     /// How: auto, osc9 (the terminal's own notification), system, or bell.
     pub notify_via: String,
+    /// A GUI editor `i` starts on a stack's folder; empty: $VISUAL/$EDITOR in the terminal.
+    pub editor: String,
     /// Look for stopped worktrees of repos that have a running stack.
     pub worktrees: bool,
     /// List every folder devenv is allowed in (its trust database), running or not.
@@ -271,6 +274,16 @@ fn load(path: &Path, env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result
     if !["auto", "osc9", "system", "bell"].contains(&notify_via.as_str()) {
         bail!("notify_via must be auto, osc9, system or bell, not {notify_via:?}");
     }
+    let editor = if let Some(v) = env("DEVDECK_EDITOR") {
+        note("editor", Source::Env);
+        v.to_string_lossy().into_owned()
+    } else if let Some(v) = &file.editor {
+        note("editor", Source::File);
+        v.clone()
+    } else {
+        note("editor", Source::Default);
+        String::new()
+    };
     let mut pick_bool = |key: &str, env_key: &str, file_v: Option<bool>, default: bool| {
         if let Some(v) = flag_env(env_key) {
             note(key, Source::Env);
@@ -314,6 +327,7 @@ fn load(path: &Path, env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result
         devenv,
         notify,
         notify_via,
+        editor,
         worktrees,
         available,
         stuck_after_secs: file.stuck_after_secs.unwrap_or(60),
@@ -356,6 +370,10 @@ pub const TEMPLATE: &str = r#"# devdeck settings. Every key is optional; DEVDECK
 # How: "auto" (the terminal's own notification, OSC 9, in terminals known to show one
 # and over SSH; otherwise the OS's), "osc9", "system" (osascript, notify-send) or "bell".
 # notify_via = "auto"
+
+# The editor `i` and `devdeck edit` open a stack's folder in: a GUI app started on its
+# own ("code", "zed", "open -a Xcode"). Empty: $VISUAL or $EDITOR, in this terminal.
+# editor = ""
 
 # List stopped worktrees of repos that have a running stack (`t`, `ls -a`).
 # worktrees = true
@@ -449,6 +467,7 @@ pub fn show(json: bool) -> Result<()> {
         ("devenv", format!("{:?}", c.devenv)),
         ("notify", c.notify.to_string()),
         ("notify_via", format!("{:?}", c.notify_via)),
+        ("editor", format!("{:?}", c.editor)),
         ("worktrees", c.worktrees.to_string()),
         ("available", c.available.to_string()),
         ("stuck_after_secs", c.stuck_after_secs.to_string()),

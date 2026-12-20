@@ -137,12 +137,24 @@ fn start(name: &str) -> Tmux {
              fi\n\
              if [ \"$1 $2\" = 'tasks run' ]; then\n\
                echo FAKE-TASK-OUTPUT; echo FAKE-TASK-STDERR >&2; exit 0\n\
+             fi\n\
+             if [ \"$1\" = shell ]; then\n\
+               echo \"FAKE-SHELL-OPEN in $(basename \"$PWD\")\"\n\
+               trap 'echo FAKE-SHELL-INT' INT\n\
+               while :; do read line || continue; [ \"$line\" = exit ] && exit 0; done\n\
              fi\n",
             calls = calls.display()
         ),
     )
     .unwrap();
     make_executable(&devenv);
+    let editor = root.join("editor");
+    std::fs::write(
+        &editor,
+        "#!/bin/sh\necho \"FAKE-EDITOR on $(basename \"$1\")\"\nread line\n",
+    )
+    .unwrap();
+    make_executable(&editor);
 
     let bin = env!("CARGO_BIN_EXE_devdeck");
     let env = [
@@ -155,6 +167,7 @@ fn start(name: &str) -> Tmux {
         ("DEVDECK_NOTIFY", PathBuf::from("0")),
         ("DEVDECK_AVAILABLE", PathBuf::from("0")),
         ("XDG_CACHE_HOME", root.join("cache")),
+        ("VISUAL", editor.clone()),
         ("TERM", PathBuf::from("xterm-256color")),
     ];
     let env: Vec<String> = env
@@ -308,4 +321,43 @@ fn tasks_list_lazily_run_in_the_overlay_and_esc_returns() {
         "tasks list --json\ntasks run app:build",
         "devenv calls"
     );
+}
+
+#[test]
+fn shell_and_editor_borrow_the_terminal_and_give_it_back() {
+    need_tmux!();
+    let t = start("shell");
+    t.wait_for("hello from web");
+    // State that must survive: a level filter, and the stopped stack selected.
+    t.keys(&["E"]);
+    t.wait_for("warnings and errors");
+    t.keys(&["]"]);
+    t.wait_for("Stopped. Press S");
+
+    t.keys(&["!"]);
+    let screen = t.wait_for("FAKE-SHELL-OPEN in shop");
+    assert!(screen.contains("exit (or Ctrl-D) returns"), "{screen}");
+    assert_eq!(
+        t.flag("alternate_on"),
+        "0",
+        "the shell gets the normal screen"
+    );
+    // Ctrl-C belongs to the shell; devdeck stays.
+    t.keys(&["C-c"]);
+    t.wait_for("FAKE-SHELL-INT");
+    t.keys(&["exit", "Enter"]);
+    let screen = t.wait_for("back from devenv shell in shop");
+    assert!(screen.contains("warnings and errors"), "{screen}");
+    assert!(screen.contains("Stopped. Press S"), "{screen}");
+    assert!(!t.screen().contains("DEVDECK-EXIT"));
+
+    // No editor configured: $VISUAL in the terminal, on the stack's folder.
+    t.keys(&["i"]);
+    t.wait_for("FAKE-EDITOR on shop");
+    t.keys(&["Enter"]);
+    t.wait_for("back from");
+    t.keys(&["q"]);
+    t.wait_for("DEVDECK-EXIT=0");
+    assert_eq!(t.flag("alternate_on"), "0");
+    assert_eq!(t.calls().trim(), "shell", "devenv calls");
 }

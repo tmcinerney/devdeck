@@ -49,6 +49,8 @@ long flag names shown below in commands you write.
    (builds, installers, seeds), stopped or not; `devdeck run TASK --stack STACK` runs
    one, streaming its output, and exits with its status. `--dry-run` on `run`, `up` and
    `down` prints the exact devenv command instead, for running it yourself.
+   `devdeck shell --stack STACK -- CMD` runs one command in the stack's environment
+   (its toolchain, behind its group's launch prefix), e.g. the repo's tests.
 6. **Port trouble.** `devdeck ports --json` lists every running stack's ports and
    flags clashes (two processes on one port, or a stopped process whose port another
    stack or program holds); it exits 1 when there is one.

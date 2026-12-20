@@ -10,6 +10,7 @@ pub mod demo;
 pub mod discovery;
 pub mod groups;
 pub mod health;
+pub mod jump;
 pub mod launcher;
 pub mod loglevel;
 pub mod ports;

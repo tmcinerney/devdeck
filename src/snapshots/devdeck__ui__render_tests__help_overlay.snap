@@ -23,6 +23,8 @@ expression: "frame(&app, W, 50)"
 │                         │   y              copy the process's URL                          │                         │
 │                         │   W              wait until every process settles                │                         │
 │                         │   a              devenv processes attach (Ctrl-C returns)        │                         │
+│                         │   !              a shell in the stack's environment (exit returns│                         │
+│                         │   i              open the stack's folder in the editor           │                         │
 │                         │   b              the stack's tasks: list and run them            │                         │
 │                         │   B              every worktree: branch vs main, idle, merged    │                         │
 │                         │   P              every port of every stack, with clashes         │                         │
@@ -48,7 +50,5 @@ expression: "frame(&app, W, 50)"
 │                         │   Y              copy every line that passes the filter          │                         │
 │                         │   drag           select whole log lines and copy them            │                         │
 │                         │   Esc            drop the selection, then the highlight          │                         │
-│                         │                                                                  │                         │
-│                         │ devdeck                                                          │                         │
 └─────────────────────────└────────────────────────────────────────── j/k scroll · esc close ┘─────────────────────────┘
  j/k scroll  any other key close

@@ -83,6 +83,8 @@ people. Every listing takes `--json`, and a failed action exits non-zero.
 | `devdeck worktrees` | Every worktree of each repo with a stack: branch against main, last commit, merged/idle/changes flags, stacks |
 | `devdeck tasks [-a]` | Tasks a stack declares, running or not (cached until its devenv files change) |
 | `devdeck run TASK` | `devenv tasks run TASK` in the stack's folder; `--dry-run` prints the command (so do `up` and `down`) |
+| `devdeck shell [-s STACK] [-- CMD…]` | `devenv shell` in the stack's folder (behind its group's launch prefix), or one command in its environment |
+| `devdeck edit [-s STACK]` | Open the stack's folder in the editor (`editor` setting, else `$VISUAL`/`$EDITOR`) |
 | `devdeck ps [-s STACK] [-u]` | Processes with phase, restarts and ports; `-u` adds CPU and memory per process and per stack |
 | `devdeck logs [PROCESS...] [-n 100] [-f] [-g REGEX] [-i] [-v] [-C N] [--json]` | Recent output, filtered; `-f` follows. No process means the whole stack |
 | `devdeck start\|stop\|restart PROCESS...\|-a` | Control processes, or `-a` for every process in the stack; `stop` leaves the stack's manager running |
@@ -190,6 +192,8 @@ Vim motions and arrow keys both work, and so does the mouse.
 | `P` | Every port of every running stack, sorted by port: clashes (two processes on one port) and stopped processes whose port is taken. `enter` goes to the process, `o` opens it |
 | `U` | CPU and memory of every running process and stack, refreshed every 2 s. A process counts every process it started |
 | `a` | Open `devenv processes attach` for that stack; Ctrl-C there detaches and returns to the dashboard, leaving the processes running |
+| `!` | A shell in the stack's environment (`devenv shell` in its folder); `exit` returns to the dashboard as it was |
+| `i` | Open the stack's folder in the editor: the `editor` setting (a GUI app, started on its own), else `$VISUAL`/`$EDITOR` in this terminal |
 | `?`, `q` | Help, quit (stacks keep running). `Esc` only backs out (a search, full-screen logs, a selection) and never quits. Dialogs that ask first take `Enter` to confirm; any other key cancels |
 | Footer | Lists the keys for the focused pane that can act now, ending with `? help` and `q quit`. A key that can't act (`o` on a process with no port or that isn't running, `s` on a stopped one, `S` on a running one) is left out, and pressing it says why |
 | Mouse | Click a stack, tab, process or pane to select it; the wheel scrolls logs and moves through lists. Drag over log lines to copy them (whole lines, without the other panes). Hold Shift (Option in some terminals) for the terminal's own selection |
@@ -282,6 +286,7 @@ stacks or runs a task, so each group starts under its own credentials.
 | `runtime_dirs` | `DEVDECK_RUNTIME_DIRS` | `/tmp` and `$XDG_RUNTIME_DIR` |
 | `devenv` | `DEVDECK_DEVENV` | `devenv` |
 | `notify` | `DEVDECK_NOTIFY` | `true` |
+| `editor` | `DEVDECK_EDITOR` | empty: `$VISUAL`/`$EDITOR` in the terminal. A command such as `code` or `zed` is started on its own with the folder |
 | `notify_via` | `DEVDECK_NOTIFY_VIA` | `auto` (OSC 9 in terminals that show it and over SSH, else the OS; or `osc9`, `system`, `bell`) |
 | `worktrees` | `DEVDECK_WORKTREES` | `true` |
 | `available` | `DEVDECK_AVAILABLE` | `true` |

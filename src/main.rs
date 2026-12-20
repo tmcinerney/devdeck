@@ -7,7 +7,7 @@ use clap::{CommandFactory, Parser};
 
 use devdeck::actions::{self, Action};
 use devdeck::args::{Cli, Cmd};
-use devdeck::{alerts, cli, config, launcher, ports, skill, ui, worktrees};
+use devdeck::{alerts, cli, config, jump, launcher, ports, skill, ui, worktrees};
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
@@ -91,6 +91,12 @@ fn main() -> Result<()> {
             refresh,
             json,
         } => launcher::list_cmd(stack.stack.as_deref(), all, refresh, json),
+        Cmd::Shell {
+            stack,
+            dry_run,
+            cmd,
+        } => jump::shell_cmd(stack.stack.as_deref(), &cmd, dry_run),
+        Cmd::Edit { stack } => jump::edit_cmd(stack.stack.as_deref()),
         Cmd::Run {
             task,
             stack,
@@ -175,6 +181,9 @@ fn dashboard() -> Result<()> {
         match ui::run(ui::Mode::Dashboard)? {
             ui::Exit::Quit => return Ok(()),
             ui::Exit::Attach(root) => actions::attach_and_return(&root)?,
+            ui::Exit::Run(h) => {
+                jump::hand_over(&h)?;
+            }
         }
     }
 }
@@ -183,6 +192,7 @@ fn finish(exit: ui::Exit) -> Result<()> {
     match exit {
         ui::Exit::Quit => Ok(()),
         ui::Exit::Attach(root) => attach(root),
+        ui::Exit::Run(h) => jump::hand_over(&h).map(|_| ()),
     }
 }
 
