@@ -10,6 +10,8 @@ It needs devenv 2.4 or later with its native process manager
 (`process.manager.implementation = "native";` in `devenv.nix`), whose socket it reads.
 It runs on macOS and Linux.
 
+Screenshots, a tour and the install options are at [devdeck.trav.sh](https://devdeck.trav.sh).
+
 ![A tour of devdeck: stacks, the whole-stack log, a failing worker, selecting log lines, and the key help](docs/demo.gif)
 
 When something breaks, the stack and process turn red and the log shows why:
