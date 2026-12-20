@@ -67,6 +67,15 @@ pub enum RunState {
 }
 
 impl Stack {
+    /// The default order: pinned first, then problems, then by name and folder.
+    pub fn default_order(a: &Stack, b: &Stack) -> std::cmp::Ordering {
+        b.pinned
+            .cmp(&a.pinned)
+            .then(a.health().cmp(&b.health()))
+            .then_with(|| a.name().cmp(&b.name()))
+            .then_with(|| a.root.cmp(&b.root))
+    }
+
     pub fn run_state(&self) -> RunState {
         if self.unresponsive {
             RunState::Hung
@@ -339,13 +348,7 @@ pub fn discover_in_all(
         }
     }
     disambiguate(&mut stacks);
-    stacks.sort_by(|a, b| {
-        b.pinned
-            .cmp(&a.pinned)
-            .then(a.health().cmp(&b.health()))
-            .then_with(|| a.name().cmp(&b.name()))
-            .then_with(|| a.root.cmp(&b.root))
-    });
+    stacks.sort_by(Stack::default_order);
     stacks
 }
 

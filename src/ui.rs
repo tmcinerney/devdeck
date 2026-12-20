@@ -181,6 +181,7 @@ impl Sort {
     }
     fn apply(self, stacks: &mut [Stack]) {
         match self {
+            // Discovery already sends stacks in the default order.
             Sort::Problems => {}
             Sort::Name => stacks.sort_by_key(|s| s.id().to_lowercase()),
             Sort::Busy => stacks.sort_by_key(|s| std::cmp::Reverse(s.ready_count().0)),
@@ -200,37 +201,7 @@ fn stack_matches(s: &Stack, q: &str) -> bool {
             .any(|p| p.name.to_lowercase().contains(&q))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StreamFilter {
-    Both,
-    Stdout,
-    Stderr,
-}
-
-impl StreamFilter {
-    fn next(self) -> Self {
-        match self {
-            StreamFilter::Both => StreamFilter::Stdout,
-            StreamFilter::Stdout => StreamFilter::Stderr,
-            StreamFilter::Stderr => StreamFilter::Both,
-        }
-    }
-    fn label(self) -> &'static str {
-        match self {
-            StreamFilter::Both => "stdout+stderr",
-            StreamFilter::Stdout => "stdout",
-            StreamFilter::Stderr => "stderr",
-        }
-    }
-    fn admits(self, s: LogStream) -> bool {
-        matches!(
-            (self, s),
-            (StreamFilter::Both, _)
-                | (StreamFilter::Stdout, LogStream::Stdout)
-                | (StreamFilter::Stderr, LogStream::Stderr)
-        )
-    }
-}
+use crate::protocol::Streams;
 
 struct Confirm {
     title: String,
@@ -357,7 +328,7 @@ struct App {
     /// Width of the last frame drawn.
     frame_width: std::cell::Cell<u16>,
     dormant_count: usize,
-    filter: StreamFilter,
+    filter: Streams,
     logs_full: bool,
     /// Lines scrolled up from the bottom of the log; 0 follows new output.
     scroll: usize,
@@ -955,7 +926,7 @@ impl App {
             log_height: std::cell::Cell::new(10),
             frame_width: std::cell::Cell::new(WIDE),
             dormant_count: 0,
-            filter: StreamFilter::Both,
+            filter: Streams::Both,
             logs_full: false,
             scroll: 0,
             confirm: None,
@@ -1679,13 +1650,7 @@ impl App {
     /// Re-sort what is on screen now; the next discovery pass sorts the same way.
     fn sort_now(&mut self) {
         if self.sort == Sort::Problems {
-            // Discovery order: pinned, problems, name.
-            self.stacks.sort_by(|a, b| {
-                b.pinned
-                    .cmp(&a.pinned)
-                    .then(a.health().cmp(&b.health()))
-                    .then_with(|| a.name().cmp(&b.name()))
-            });
+            self.stacks.sort_by(Stack::default_order);
         } else {
             self.sort.apply(&mut self.stacks);
         }
@@ -2143,15 +2108,7 @@ impl App {
     fn open(&mut self, copy_only: bool) {
         // Prefer a port named like a web endpoint; otherwise the first one.
         let Some(port) = self.proc().and_then(|p| {
-            p.ports
-                .iter()
-                .min_by_key(|b| {
-                    let prefs = &crate::config::get().open_ports;
-                    prefs
-                        .iter()
-                        .position(|n| *n == b.name)
-                        .unwrap_or(usize::MAX)
-                })
+            p.preferred_port(&crate::config::get().open_ports)
                 .map(|b| b.port)
         }) else {
             return self.set_status("this process has no port", true);
@@ -2457,7 +2414,7 @@ impl App {
         if !level.is_empty() {
             filters.push(level.to_string());
         }
-        if self.filter != StreamFilter::Both {
+        if self.filter != Streams::Both {
             filters.push(format!("{} only", self.filter.label()));
         }
         let filters = if filters.is_empty() {
@@ -2964,7 +2921,7 @@ impl App {
             if self.min_level != crate::loglevel::MinLevel::All {
                 how.push("E shows every level");
             }
-            if self.filter != StreamFilter::Both {
+            if self.filter != Streams::Both {
                 how.push("L shows both streams");
             }
             let lines = if held == 1 { "line" } else { "lines" };
@@ -3847,8 +3804,8 @@ mod tests {
 
     #[test]
     fn stream_filter_cycles() {
-        assert!(StreamFilter::Both.admits(LogStream::Stderr));
-        assert!(!StreamFilter::Stdout.admits(LogStream::Stderr));
-        assert_eq!(StreamFilter::Stderr.next(), StreamFilter::Both);
+        assert!(Streams::Both.admits(LogStream::Stderr));
+        assert!(!Streams::Stdout.admits(LogStream::Stderr));
+        assert_eq!(Streams::Stderr.next(), Streams::Both);
     }
 }

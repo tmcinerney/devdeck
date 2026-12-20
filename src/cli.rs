@@ -349,24 +349,7 @@ fn socket_of(s: &Stack) -> Result<PathBuf> {
     s.socket().context("stack has no socket")
 }
 
-/// Which log streams to show.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Streams {
-    Both,
-    Stdout,
-    Stderr,
-}
-
-impl Streams {
-    fn admits(self, s: LogStream) -> bool {
-        matches!(
-            (self, s),
-            (Streams::Both, _)
-                | (Streams::Stdout, LogStream::Stdout)
-                | (Streams::Stderr, LogStream::Stderr)
-        )
-    }
-}
+pub use crate::protocol::Streams;
 
 /// What `devdeck logs` shows.
 pub struct LogQuery {
@@ -603,9 +586,8 @@ pub fn wait(stack: Option<&str>, timeout: u64, json: bool) -> Result<()> {
 /// Wait for one stack and print how it ended up. Returns false if anything gave up.
 fn wait_on(s: &Stack, timeout: u64, json: bool) -> Result<bool> {
     let socket = socket_of(s)?;
-    protocol::wait(&socket, Duration::from_secs(timeout))
+    let procs = protocol::settle(&socket, Duration::from_secs(timeout))
         .with_context(|| format!("{} didn't settle within {timeout}s", s.id()))?;
-    let procs = protocol::list(&socket)?;
     let failed: Vec<&str> = procs
         .iter()
         .filter(|p| p.phase == Phase::GaveUp)
@@ -758,15 +740,7 @@ pub fn port(stack: Option<&str>, process: &str, name: Option<&str>, json: bool) 
     }
     let found = match name {
         Some(n) => p.ports.iter().find(|b| b.name == n),
-        None => {
-            let prefs = &crate::config::get().open_ports;
-            p.ports.iter().min_by_key(|b| {
-                prefs
-                    .iter()
-                    .position(|n| *n == b.name)
-                    .unwrap_or(usize::MAX)
-            })
-        }
+        None => p.preferred_port(&crate::config::get().open_ports),
     };
     match found {
         Some(b) => {

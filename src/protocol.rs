@@ -83,6 +83,19 @@ pub struct ProcessInfo {
     pub ports: Vec<PortBinding>,
 }
 
+impl ProcessInfo {
+    /// The port to open: the first whose name comes earliest in `prefs` (config
+    /// `open_ports`), else the first listed.
+    pub fn preferred_port(&self, prefs: &[String]) -> Option<&PortBinding> {
+        self.ports.iter().min_by_key(|b| {
+            prefs
+                .iter()
+                .position(|n| *n == b.name)
+                .unwrap_or(usize::MAX)
+        })
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 enum Response {
@@ -125,6 +138,40 @@ struct StartOutcome {
 pub enum LogStream {
     Stdout,
     Stderr,
+}
+
+/// Which log streams to show: both, or one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Streams {
+    Both,
+    Stdout,
+    Stderr,
+}
+
+impl Streams {
+    pub fn admits(self, s: LogStream) -> bool {
+        matches!(
+            (self, s),
+            (Streams::Both, _)
+                | (Streams::Stdout, LogStream::Stdout)
+                | (Streams::Stderr, LogStream::Stderr)
+        )
+    }
+    /// The next in the cycle `L` steps through.
+    pub fn next(self) -> Self {
+        match self {
+            Streams::Both => Streams::Stdout,
+            Streams::Stdout => Streams::Stderr,
+            Streams::Stderr => Streams::Both,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Streams::Both => "stdout+stderr",
+            Streams::Stdout => "stdout",
+            Streams::Stderr => "stderr",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -205,6 +252,16 @@ pub fn logs(socket: &Path, name: &str, lines: usize) -> Result<(String, String)>
 pub fn wait(socket: &Path, deadline: Duration) -> Result<()> {
     let line = request(socket, &serde_json::json!({"command": "wait"}), deadline)?;
     parse_control(&line).map(|_| ())
+}
+
+/// How long `devdeck wait` and the dashboard's wait give a stack to settle by default.
+pub const SETTLE: Duration = Duration::from_secs(120);
+
+/// Wait until every process settles, then list them: what both `devdeck wait` and the
+/// dashboard report from.
+pub fn settle(socket: &Path, deadline: Duration) -> Result<Vec<ProcessInfo>> {
+    wait(socket, deadline)?;
+    list(socket)
 }
 
 /// Stop, restart or start processes through the manager that owns `socket`. Talking to

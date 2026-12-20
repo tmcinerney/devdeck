@@ -125,9 +125,7 @@ pub fn run(target: &Target, action: &Action) -> Result<String> {
             Ok(format!("sent SIGTERM to {pid}"))
         }
         Action::Wait => {
-            let sock = socket()?;
-            protocol::wait(sock, Duration::from_secs(120))?;
-            let procs = protocol::list(sock)?;
+            let procs = protocol::settle(socket()?, protocol::SETTLE)?;
             let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
             for p in &procs {
                 *counts.entry(p.phase.label()).or_default() += 1;
