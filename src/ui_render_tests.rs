@@ -176,6 +176,37 @@ fn help_overlay() {
     insta::assert_snapshot!(frame(&app, W, 50));
 }
 
+#[test]
+fn help_fits_80x24_by_scrolling_and_any_other_key_closes_it() {
+    let mut app = demo();
+    keys(&mut app, "?");
+    let first = frame(&app, 80, 24);
+    assert!(first.contains("j/k scroll · esc close"), "{first}");
+    assert!(!first.contains("quit (stacks keep running)"));
+    for _ in 0..60 {
+        keys(&mut app, "j");
+        frame(&app, 80, 24);
+    }
+    let last = frame(&app, 80, 24);
+    assert!(last.contains("quit (stacks keep running)"), "{last}");
+    // Scrolling past the end costs nothing: one k moves up at once.
+    keys(&mut app, "k");
+    assert_ne!(frame(&app, 80, 24), last);
+    keys(&mut app, "x");
+    assert!(!app.help, "any other key closes help");
+    assert!(app.confirm.is_none(), "and doesn't act");
+}
+
+#[test]
+fn help_uses_two_columns_when_wide() {
+    let mut app = demo();
+    keys(&mut app, "?");
+    let text = frame(&app, 160, 40);
+    let row = text.lines().find(|l| l.contains("Move")).unwrap();
+    assert!(row.contains("Logs"), "{row}");
+    assert!(text.contains("esc close") && !text.contains("j/k scroll ·"));
+}
+
 fn footer(app: &App, w: u16) -> String {
     frame(app, w, H)
         .lines()

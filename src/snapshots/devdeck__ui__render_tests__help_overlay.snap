@@ -3,52 +3,52 @@ source: src/ui_render_tests.rs
 expression: "frame(&app, W, 50)"
 ---
  devdeck   5 stacks · 13 ready · 1 failing                                                           dev@laptop  ? help
-┌ Stacks ──────────────────────────┐┌ shop / api · main · /home/dev/src/shop/api ──────────────────────────────────────┐
-│ ● services                    3/3││ PROCESS    PHASE            RESTARTS  PORTS                                      │
-│    main · pinned                 ││▸api        ● ready          0         http :8000  200                            │
-│▸● shop                        3/3││ worker     ● ready          0         —                                          │
-│    api · main     ┌ Keys ────────────────────────────────────────────────────────────────────────┐                   │
-│ ✕ shop-checkout   │ j k ↑ ↓               move up / down                                         │───────────────────┘
-│    api · feat/one-│ h l ← →  Tab          previous / next pane                                   │───────────────────┐
-│ ● shop-search     │ 1-9  [ ]              jump to stack, previous / next stack                   │                   │
-│    api · fix/searc│ enter                 drill in: stack, process, logs, full screen            │                   │
-│ ● billing         │ in the logs: j k      move the highlighted line (hold to repeat)             │                   │
-│    main           │ gg / G                oldest line / newest, following again                  │                   │
-│ ○ docs            │ ctrl-d / ctrl-u       half a screen down / up                                │                   │
-│    main           │ V, then y             select lines from the highlighted one, copy them       │                   │
-│                   │ Esc                   drop the selection, then the highlight                 │                   │
-│                   │ r / s / S             restart / stop / start the process                     │                   │
-│                   │ S on a stopped stack  devenv up -d                                           │                   │
-│                   │ R                     restart every process in the stack                     │                   │
-│                   │ x                     stop all other stacks (pinned stacks keep running)     │                   │
-│                   │ D                     devenv processes down; SIGTERM if hung or folder gone  │                   │
-│                   │ o / y                 open / copy the process's URL                          │                   │
-│                   │ y in the logs         copy the selection, else the highlighted line, else the│                   │
-│                   │ Y in the logs         copy every line that passes the filter                 │                   │
-│                   │ drag in the logs      select whole lines and copy them                       │                   │
-│                   │ w                     wrap long log lines on or off                          │                   │
-│                   │ c                     clear the logs pane: the process, or the stack with A (│                   │
-│                   │ C                     clear every stack's logs                               │                   │
-│                   │ E                     show every level, warnings and errors, or errors only  │                   │
-│                   │ A                     logs of every process in the stack, interleaved        │                   │
-│                   │ T                     show when devdeck received each line                   │                   │
-│                   │ m                     mouse on or off (off: drag to select text)             │                   │
-│                   │ f / L                 full-screen logs / stdout, stderr or both              │                   │
-│                   │ PgUp PgDn             a screen up / down in the logs                         │                   │
-│                   │ /                     filter the log; in the stack list, find a stack (n/N ne│                   │
-│                   │ z                     sort stacks: problems first, name, most running        │                   │
-│                   │ e                     edit settings (config.toml) in $EDITOR                 │                   │
-│                   │ O                     open the process's ports one by one                    │                   │
-│                   │ W                     wait until every process settles, then summarise       │                   │
-│                   │ t                     show or hide stopped stacks you can start              │                   │
-│                   │ a                     devenv processes attach (Ctrl-C returns here)          │                   │
-│                   │ mouse                 click to select, wheel to scroll; Shift-drag selects te│                   │
-│                   │ q  esc                quit (stacks keep running)                             │                   │
-│                   │                                                                              │                   │
-│                   │                                                                              │                   │
-│                   └──────────────────────────────────────────────────────────────────────────────┘                   │
-│                                  ││                                                                                  │
-│                                  ││                                                                                  │
-│                                  ││                                                                                  │
-└──────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────────┘
- any key close
+┌ Stacks ─────────────────┌ Keys ────────────────────────────────────────────────────────────┐─────────────────────────┐
+│ ● services              │ Move                                                             │                         │
+│    main · pinned        │   j k ↑ ↓        move in the focused pane                        │                         │
+│▸● shop                  │   h l ← → Tab    previous / next pane                            │                         │
+│    api · main           │   1-9  [ ]       jump to a stack / previous, next stack          │                         │
+│ ✕ shop-checkout         │   enter          drill in: stack, process, logs, full screen     │─────────────────────────┘
+│    api · feat/one-page-c│   /              logs: filter · stacks: find (n/N next)          │─────────────────────────┐
+│ ● shop-search           │   z              sort stacks: problems, name, most running       │                         │
+│    api · fix/search-rank│   t              show stopped stacks you can start               │                         │
+│ ● billing               │                                                                  │                         │
+│    main                 │ Processes and stacks                                             │                         │
+│ ○ docs                  │   r s S          restart / stop / start the process              │                         │
+│    main                 │   S              on a stopped stack: devenv up -d                │                         │
+│                         │   R              restart every process in the stack              │ = $1                    │
+│                         │   x              stop all other stacks (pinned keep running)     │                         │
+│                         │   D              devenv processes down (SIGTERM if hung)         │                         │
+│                         │   o  O           open the process's URL / each port in turn      │                         │
+│                         │   y              copy the process's URL                          │                         │
+│                         │   W              wait until every process settles                │                         │
+│                         │   a              devenv processes attach (Ctrl-C returns)        │                         │
+│                         │                                                                  │                         │
+│                         │ Logs                                                             │                         │
+│                         │   j k            highlight a line; stops following until G       │                         │
+│                         │   gg  G          oldest line / newest, following again           │                         │
+│                         │   ctrl-d ctrl-u  half a screen down / up                         │                         │
+│                         │   PgUp PgDn      a screen up / down                              │                         │
+│                         │   E              every level, warnings and errors, errors        │                         │
+│                         │   L              stdout, stderr or both                          │                         │
+│                         │   A              every process in the stack, interleaved         │                         │
+│                         │   f              full-screen logs                                │                         │
+│                         │   w              wrap long lines on or off                       │                         │
+│                         │   T              when devdeck received each line                 │                         │
+│                         │   c  C           clear this pane / every stack's (devenv keeps it│                         │
+│                         │                                                                  │                         │
+│                         │ Copy                                                             │                         │
+│                         │   V              start or end a selection at the highlight       │                         │
+│                         │   y              copy the selection, the line, or the screen     │                         │
+│                         │   Y              copy every line that passes the filter          │                         │
+│                         │   drag           select whole log lines and copy them            │                         │
+│                         │   Esc            drop the selection, then the highlight          │                         │
+│                         │                                                                  │                         │
+│                         │ devdeck                                                          │                         │
+│                         │   m              mouse on or off (off: drag selects text)        │                         │
+│                         │   e              edit settings (config.toml) in $EDITOR          │                         │
+│                         │   ?              this help                                       │                         │
+│                         │   q  esc         quit (stacks keep running)                      │                         │
+│                         │                                                                  │                         │
+└─────────────────────────└─────────────────────────────────────────────────────── esc close ┘─────────────────────────┘
+ j/k scroll  any other key close

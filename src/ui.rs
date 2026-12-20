@@ -43,6 +43,72 @@ const REFRESH: Duration = Duration::from_secs(2);
 const WIDE: u16 = 100;
 const NARROW: u16 = 60;
 
+/// The help overlay (`?`), by section. Append new keys to the section they belong in;
+/// README's key table says the same.
+const HELP: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Move",
+        &[
+            ("j k ↑ ↓", "move in the focused pane"),
+            ("h l ← → Tab", "previous / next pane"),
+            ("1-9  [ ]", "jump to a stack / previous, next stack"),
+            ("enter", "drill in: stack, process, logs, full screen"),
+            ("/", "logs: filter · stacks: find (n/N next)"),
+            ("z", "sort stacks: problems, name, most running"),
+            ("t", "show stopped stacks you can start"),
+        ],
+    ),
+    (
+        "Processes and stacks",
+        &[
+            ("r s S", "restart / stop / start the process"),
+            ("S", "on a stopped stack: devenv up -d"),
+            ("R", "restart every process in the stack"),
+            ("x", "stop all other stacks (pinned keep running)"),
+            ("D", "devenv processes down (SIGTERM if hung)"),
+            ("o  O", "open the process's URL / each port in turn"),
+            ("y", "copy the process's URL"),
+            ("W", "wait until every process settles"),
+            ("a", "devenv processes attach (Ctrl-C returns)"),
+        ],
+    ),
+    (
+        "Logs",
+        &[
+            ("j k", "highlight a line; stops following until G"),
+            ("gg  G", "oldest line / newest, following again"),
+            ("ctrl-d ctrl-u", "half a screen down / up"),
+            ("PgUp PgDn", "a screen up / down"),
+            ("E", "every level, warnings and errors, errors"),
+            ("L", "stdout, stderr or both"),
+            ("A", "every process in the stack, interleaved"),
+            ("f", "full-screen logs"),
+            ("w", "wrap long lines on or off"),
+            ("T", "when devdeck received each line"),
+            ("c  C", "clear this pane / every stack's (devenv keeps it)"),
+        ],
+    ),
+    (
+        "Copy",
+        &[
+            ("V", "start or end a selection at the highlight"),
+            ("y", "copy the selection, the line, or the screen"),
+            ("Y", "copy every line that passes the filter"),
+            ("drag", "select whole log lines and copy them"),
+            ("Esc", "drop the selection, then the highlight"),
+        ],
+    ),
+    (
+        "devdeck",
+        &[
+            ("m", "mouse on or off (off: drag selects text)"),
+            ("e", "edit settings (config.toml) in $EDITOR"),
+            ("?", "this help"),
+            ("q  esc", "quit (stacks keep running)"),
+        ],
+    ),
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Dashboard,
@@ -221,6 +287,9 @@ struct App {
     cleared: std::collections::HashSet<LogKey>,
     /// Lines kept per process (`logs.keep`).
     keep: usize,
+    /// Rows the help overlay is scrolled by, and what the last frame showed.
+    help_scroll: usize,
+    help_scroll_seen: std::cell::Cell<usize>,
     /// Stacks whose attach stream closed, with the manager pid they had, so the reattach
     /// can say whether the stack restarted (fresh lines) or only the stream dropped.
     detached: HashMap<PathBuf, Option<i32>>,
@@ -769,6 +838,8 @@ impl App {
             min_level: Default::default(),
             cleared: Default::default(),
             keep: crate::config::get().logs.keep.max(1),
+            help_scroll: 0,
+            help_scroll_seen: std::cell::Cell::new(0),
             detached: HashMap::new(),
             phase_since: HashMap::new(),
             inflight: HashSet::new(),
@@ -1156,7 +1227,17 @@ impl App {
             return None;
         }
         if self.help {
-            self.help = false;
+            let at = self.help_scroll_seen.get();
+            match key.code {
+                KeyCode::Char('j') | KeyCode::Down => self.help_scroll = at + 1,
+                KeyCode::Char('k') | KeyCode::Up => self.help_scroll = at.saturating_sub(1),
+                KeyCode::PageDown | KeyCode::Char(' ') => self.help_scroll = at + 10,
+                KeyCode::PageUp => self.help_scroll = at.saturating_sub(10),
+                _ => {
+                    self.help = false;
+                    self.help_scroll = 0;
+                }
+            }
             return None;
         }
         if self.mode == Mode::Picker {
@@ -2023,7 +2104,8 @@ impl App {
             return h;
         }
         if self.help {
-            add("any key", "close");
+            add("j/k", "scroll");
+            add("any other key", "close");
             return h;
         }
         if self.typing.is_some() {
@@ -2941,78 +3023,71 @@ impl App {
 
     fn draw_help(&self, f: &mut Frame, area: Rect) {
         let t = &self.theme;
-        let rows = [
-            ("j k ↑ ↓", "move up / down"),
-            ("h l ← →  Tab", "previous / next pane"),
-            ("1-9  [ ]", "jump to stack, previous / next stack"),
-            ("enter", "drill in: stack, process, logs, full screen"),
-            (
-                "in the logs: j k",
-                "move the highlighted line (hold to repeat)",
-            ),
-            ("gg / G", "oldest line / newest, following again"),
-            ("ctrl-d / ctrl-u", "half a screen down / up"),
-            (
-                "V, then y",
-                "select lines from the highlighted one, copy them",
-            ),
-            ("Esc", "drop the selection, then the highlight"),
-            ("r / s / S", "restart / stop / start the process"),
-            ("S on a stopped stack", "devenv up -d"),
-            ("R", "restart every process in the stack"),
-            ("x", "stop all other stacks (pinned stacks keep running)"),
-            ("D", "devenv processes down; SIGTERM if hung or folder gone"),
-            ("o / y", "open / copy the process's URL"),
-            (
-                "y in the logs",
-                "copy the selection, else the highlighted line, else the screen",
-            ),
-            ("Y in the logs", "copy every line that passes the filter"),
-            ("drag in the logs", "select whole lines and copy them"),
-            ("w", "wrap long log lines on or off"),
-            (
-                "c",
-                "clear the logs pane: the process, or the stack with A (devenv keeps the log)",
-            ),
-            ("C", "clear every stack's logs"),
-            ("E", "show every level, warnings and errors, or errors only"),
-            ("A", "logs of every process in the stack, interleaved"),
-            ("T", "show when devdeck received each line"),
-            ("m", "mouse on or off (off: drag to select text)"),
-            ("f / L", "full-screen logs / stdout, stderr or both"),
-            ("PgUp PgDn", "a screen up / down in the logs"),
-            (
-                "/",
-                "filter the log; in the stack list, find a stack (n/N next)",
-            ),
-            ("z", "sort stacks: problems first, name, most running"),
-            ("e", "edit settings (config.toml) in $EDITOR"),
-            ("O", "open the process's ports one by one"),
-            ("W", "wait until every process settles, then summarise"),
-            ("t", "show or hide stopped stacks you can start"),
-            ("a", "devenv processes attach (Ctrl-C returns here)"),
-            (
-                "mouse",
-                "click to select, wheel to scroll; Shift-drag selects text",
-            ),
-            ("q  esc", "quit (stacks keep running)"),
-        ];
-        let w = area.width.saturating_sub(4).min(80);
-        let rect = centered(area, w, rows.len() as u16 + 4);
+        let section = |title: &str, rows: &[(&str, &str)]| -> Vec<Line<'static>> {
+            let mut out = vec![Line::from(Span::styled(
+                format!(" {title}"),
+                t.bold(t.text),
+            ))];
+            for (k, v) in rows {
+                out.push(Line::from(vec![
+                    Span::styled(format!("   {k:<15}"), t.bold(t.focus)),
+                    Span::styled(v.to_string(), t.fg(t.text)),
+                ]));
+            }
+            out.push(Line::raw(""));
+            out
+        };
+        let sections: Vec<Vec<Line>> = HELP.iter().map(|(h, rows)| section(h, rows)).collect();
+        // Two columns when there is room for both at full width, one scrolling column
+        // otherwise.
+        let col_w = 66u16;
+        let two = area.width >= col_w * 2 + 6;
+        let w = if two {
+            col_w * 2 + 3
+        } else {
+            area.width.saturating_sub(4).min(col_w + 2)
+        };
+        let (left, right): (Vec<Line>, Vec<Line>) = if two {
+            let total: usize = sections.iter().map(Vec::len).sum();
+            let (mut l, mut r) = (Vec::new(), Vec::new());
+            for sec in sections {
+                if l.len() + sec.len() / 2 < total / 2 {
+                    l.extend(sec);
+                } else {
+                    r.extend(sec);
+                }
+            }
+            (l, r)
+        } else {
+            (sections.into_iter().flatten().collect(), Vec::new())
+        };
+        let tall = left.len().max(right.len()) as u16;
+        let rect = centered(area, w, (tall + 2).min(area.height.saturating_sub(2)));
+        let inner_h = rect.height.saturating_sub(2) as usize;
+        let max_scroll = (tall as usize).saturating_sub(inner_h);
+        let scroll = self.help_scroll.min(max_scroll);
+        self.help_scroll_seen.set(scroll);
         f.render_widget(Clear, rect);
-        let lines: Vec<Line> = rows
-            .iter()
-            .map(|(k, v)| {
-                Line::from(vec![
-                    Span::styled(format!(" {k:<22}"), t.bold(t.focus)),
-                    Span::styled(*v, t.fg(t.text)),
-                ])
-            })
-            .collect();
+        let hint = if max_scroll > 0 {
+            " j/k scroll · esc close "
+        } else {
+            " esc close "
+        };
         let block = Block::bordered()
             .title(Span::styled(" Keys ", t.bold(t.focus)))
+            .title_bottom(Line::from(Span::styled(hint, t.muted())).right_aligned())
             .border_style(t.fg(t.focus));
-        f.render_widget(Paragraph::new(lines).block(block), rect);
+        let inner = block.inner(rect);
+        f.render_widget(block, rect);
+        let cols = if two {
+            Layout::horizontal([Constraint::Length(col_w), Constraint::Min(1)]).split(inner)
+        } else {
+            Layout::horizontal([Constraint::Min(1)]).split(inner)
+        };
+        f.render_widget(Paragraph::new(left).scroll((scroll as u16, 0)), cols[0]);
+        if two {
+            f.render_widget(Paragraph::new(right).scroll((scroll as u16, 0)), cols[1]);
+        }
     }
 }
 
