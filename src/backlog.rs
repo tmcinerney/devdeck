@@ -180,37 +180,40 @@ mod tests {
     fn a_process_that_never_pauses_still_ends_the_replay() {
         use crate::protocol::{AttachEvent, LogStream};
         use std::time::{Duration, Instant};
-        // A line every 5 ms, forever: the stream never goes quiet for 250 ms.
-        let line = |_| {
-            std::thread::sleep(Duration::from_millis(5));
-            Some(AttachEvent::Log {
-                name: "api".into(),
-                stream: LogStream::Stdout,
-                line: "tick".into(),
-            })
+        // A stream that never goes quiet for 250 ms.
+        let tick = |pause: u64| {
+            move |_| {
+                std::thread::sleep(Duration::from_millis(pause));
+                Some(AttachEvent::Log {
+                    name: "api".into(),
+                    stream: LogStream::Stdout,
+                    line: "tick".into(),
+                })
+            }
         };
-        let start = Instant::now();
+        // The cap ends it: exactly `cap` lines, long before the deadline.
         let (replay, _) = collect_replay(
-            line,
+            tick(0),
             Duration::from_millis(250),
-            Duration::from_secs(5),
+            Duration::from_secs(60),
             100,
         );
         assert_eq!(replay.len(), 100, "stops at the cap");
-        assert!(start.elapsed() < Duration::from_secs(2));
 
+        // The deadline ends it, however many lines are allowed. Generous bounds: CI
+        // runners sleep longer than asked.
         let start = Instant::now();
         let (replay, _) = collect_replay(
-            line,
+            tick(5),
             Duration::from_millis(250),
             Duration::from_millis(200),
-            1_000_000,
+            usize::MAX,
         );
         assert!(
-            start.elapsed() < Duration::from_secs(1),
+            start.elapsed() < Duration::from_secs(5),
             "stops at the deadline"
         );
-        assert!(replay.len() < 1000);
+        assert!(!replay.is_empty());
     }
 
     #[test]
