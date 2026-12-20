@@ -111,6 +111,88 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// Whether the work on this branch is already in `base`. A branch with no commits of its
+/// own counts only once `base` has moved past it: a new branch, just made, isn't
+/// "finished". A branch with commits counts when the same change landed in `base` as
+/// one commit, as a squash or rebase merge does: the branch's whole diff from where it
+/// forked has the same patch id as a commit on `base` since then.
+fn merged_into(
+    path: &Path,
+    base: Option<&str>,
+    ahead: Option<usize>,
+    behind: Option<usize>,
+) -> bool {
+    let Some(base) = base else { return false };
+    match (ahead, behind) {
+        (Some(0), Some(behind)) => behind > 0,
+        (Some(_), Some(behind)) if behind > 0 => squash_merged(path, base),
+        _ => false,
+    }
+}
+
+/// How many of `base`'s recent commits to compare with a branch's diff.
+const SQUASH_LOOKBACK: &str = "500";
+
+fn squash_merged(path: &Path, base: &str) -> bool {
+    let Some(fork) = git(path, &["merge-base", "HEAD", base]) else {
+        return false;
+    };
+    let patch_ids = |args: &[&str]| -> Vec<String> {
+        let Ok(diff) = Command::new("git")
+            .arg("-C")
+            .arg(path)
+            .args(args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+        else {
+            return Vec::new();
+        };
+        let Ok(mut child) = Command::new("git")
+            .arg("-C")
+            .arg(path)
+            .args(["patch-id", "--stable"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return Vec::new();
+        };
+        let mut stdin = child.stdin.take();
+        let writer = std::thread::spawn(move || {
+            if let Some(w) = stdin.as_mut() {
+                let _ = std::io::Write::write_all(w, &diff.stdout);
+            }
+        });
+        let out = child.wait_with_output();
+        let _ = writer.join();
+        out.map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .filter_map(|l| l.split_whitespace().next().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+    };
+    let mine = patch_ids(&["diff", "--no-ext-diff", "--no-color", &fork, "HEAD"]);
+    let Some(mine) = mine.first() else {
+        return false;
+    };
+    let range = format!("{fork}..{base}");
+    patch_ids(&[
+        "log",
+        "-p",
+        "--no-ext-diff",
+        "--no-color",
+        "--no-merges",
+        "--max-count",
+        SQUASH_LOOKBACK,
+        &range,
+    ])
+    .contains(mine)
+}
+
 /// The branch to compare with: origin's default branch, else origin/main or
 /// origin/master, else a local main or master.
 fn base_branch(main: &Path) -> Option<String> {
@@ -155,7 +237,7 @@ fn inspect(path: &Path, base: Option<&str>) -> Worktree {
         git(path, &["--no-optional-locks", "status", "--porcelain"]).is_some_and(|s| !s.is_empty());
     Worktree {
         path: path.to_path_buf(),
-        merged: ahead == Some(0) && !is_base && branch.is_some(),
+        merged: !is_base && branch.is_some() && !dirty && merged_into(path, base, ahead, behind),
         dirty,
         last_commit: git(path, &["log", "-1", "--format=%ct"]).and_then(|t| t.parse().ok()),
         branch,
@@ -403,7 +485,10 @@ mod tests {
         assert!(f.dirty && !f.merged && f.running());
         assert_eq!(f.stacks.len(), 1);
         let d = by("shop-done");
-        assert!(d.merged, "a branch with nothing of its own is merged");
+        assert!(
+            d.merged,
+            "a branch with nothing of its own, left behind by main, is merged"
+        );
         assert_eq!(d.vs_base(), "−1");
         let m = by("shop");
         assert!(!m.merged, "main is never 'merged'");
@@ -434,5 +519,44 @@ mod tests {
         assert_eq!(w.idle_days(now), None);
         assert_eq!(age(90), "1m");
         assert_eq!(age(3 * 86_400 + 5), "3d");
+    }
+
+    #[test]
+    fn a_new_branch_is_not_merged_and_a_squash_merged_one_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = tmp.path().join("shop");
+        std::fs::create_dir(&main).unwrap();
+        sh(
+            &main,
+            "git init -q -b main && echo a > f && git add f && git commit -q -m one && \
+             git worktree add -q -b fresh ../shop-fresh && \
+             git worktree add -q -b squashed ../shop-squashed && \
+             cd ../shop-squashed && echo b >> f && git commit -qam b1 && echo c >> f && git commit -qam b2 && \
+             cd ../shop && git merge -q --squash squashed && git commit -q -m 'squashed (#1)' && \
+             echo d > g && git add g && git commit -q -m later",
+        );
+        let w = |name: &str| {
+            inspect(
+                &std::fs::canonicalize(tmp.path().join(name)).unwrap(),
+                Some("main"),
+            )
+        };
+        let squashed = w("shop-squashed");
+        assert_eq!(squashed.ahead, Some(2));
+        assert!(
+            squashed.merged,
+            "the squash commit on main holds the branch's change"
+        );
+        // Made off an older main, nothing of its own: main moved past it, so it's done.
+        assert!(w("shop-fresh").merged);
+        sh(&main, "git worktree add -q -b brand-new ../shop-new");
+        let new = w("shop-new");
+        assert_eq!((new.ahead, new.behind), (Some(0), Some(0)));
+        assert!(!new.merged, "a branch made just now isn't finished");
+        sh(&tmp.path().join("shop-squashed"), "echo wip >> f");
+        assert!(
+            !w("shop-squashed").merged,
+            "uncommitted work is never merged"
+        );
     }
 }
