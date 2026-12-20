@@ -446,6 +446,7 @@ pub fn snapshot(
     html: bool,
 ) -> Result<String> {
     use ratatui::backend::TestBackend;
+    crate::actions::READ_ONLY.store(true, std::sync::atomic::Ordering::Relaxed);
     let (tx, rx) = mpsc::sync_channel(QUEUE);
     let mut app = App::new(mode, tx);
     if demo {

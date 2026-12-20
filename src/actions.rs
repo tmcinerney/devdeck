@@ -395,7 +395,14 @@ thread_local! {
 
 /// Put text on the clipboard: pbcopy on the Mac itself, OSC 52 (the terminal's own
 /// clipboard escape) over SSH or elsewhere. Tests keep it in `COPIED` instead.
+/// Set by `devdeck snapshot`, which drives the dashboard with keys but must only read:
+/// copies are dropped rather than reaching the clipboard (or the terminal, as OSC 52).
+pub static READ_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn copy(text: &str) {
+    if READ_ONLY.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     #[cfg(test)]
     COPIED.with(|c| *c.borrow_mut() = Some(text.to_string()));
     #[cfg(not(test))]

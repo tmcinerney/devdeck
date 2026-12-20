@@ -161,3 +161,22 @@ fn output_into_a_closed_pipe_exits_quietly() {
         "128 + SIGPIPE, as a shell tool exits"
     );
 }
+
+#[test]
+fn snapshot_keys_never_copy_to_the_clipboard() {
+    let e = env();
+    // Over SSH devdeck copies with OSC 52 on stdout rather than pbcopy, so a copy would
+    // show up in the output here instead of reaching this machine's clipboard.
+    let out = command(&e, &["snapshot", "--demo", "--keys", "Y", "80x24"])
+        .env("SSH_CONNECTION", "test")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(!text.contains("\x1b]52"), "snapshot copied: {text:?}");
+    assert!(text.contains("devdeck"), "{text}");
+}
