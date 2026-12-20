@@ -129,7 +129,9 @@ enum Msg {
     Stacks(Vec<Stack>),
     /// Events from an attach stream: the stack key and the stream's generation.
     Attach(PathBuf, u64, AttachEvent),
-    AttachClosed(PathBuf, u64),
+    /// The attach stream ended, with why when it was an error rather than the manager
+    /// going away.
+    AttachClosed(PathBuf, u64, Option<String>),
     /// A stack's history, read when its attach stream opened, oldest first.
     Backlog(PathBuf, u64, Vec<crate::backlog::Entry>),
     /// HTTP check results: (stack key, process, port) and what came back.
@@ -296,6 +298,8 @@ struct App {
     keep: usize,
     /// Rows the help overlay is scrolled by, and what the last frame showed.
     help_scroll: usize,
+    /// The last reason each stack's attach stream failed, so a retry loop reports it once.
+    attach_error: HashMap<PathBuf, String>,
     /// Columns the logs are scrolled right by, when lines are cut rather than wrapped.
     hscroll: usize,
     help_scroll_seen: std::cell::Cell<usize>,
@@ -718,14 +722,26 @@ fn spawn_attach(
                 .collect()
         };
         let send = |ev| tx.send(Msg::Attach(key.clone(), generation, ev)).is_ok();
-        if let Ok(mut events) = protocol::attach(&socket) {
+        let mut events = match protocol::attach(&socket) {
+            Ok(events) => events,
+            Err(e) => {
+                let _ = tx.send(Msg::AttachClosed(key, generation, Some(format!("{e:#}"))));
+                return;
+            }
+        };
+        let mut why = None;
+        {
             // Even without history, collect devenv's replay so its lines land before the
             // snapshot as history: `T` leaves them blank instead of stamping them with the
             // time devdeck reconnected.
             {
-                let Some(Ok(first)) = events.next() else {
-                    let _ = tx.send(Msg::AttachClosed(key, generation));
-                    return;
+                let first = match events.next() {
+                    Some(Ok(first)) => first,
+                    other => {
+                        let why = other.and_then(|r| r.err()).map(|e| format!("{e:#}"));
+                        let _ = tx.send(Msg::AttachClosed(key, generation, why));
+                        return;
+                    }
                 };
                 let mut replay = Vec::new();
                 let mut held = Vec::new();
@@ -750,14 +766,21 @@ fn spawn_attach(
                     }
                 }
             }
-            for ev in events {
-                let Ok(ev) = ev else { break };
-                if !send(ev) {
-                    return;
+            for ev in events.by_ref() {
+                match ev {
+                    Ok(ev) => {
+                        if !send(ev) {
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        why = Some(format!("{e:#}"));
+                        break;
+                    }
                 }
             }
         }
-        let _ = tx.send(Msg::AttachClosed(key, generation));
+        let _ = tx.send(Msg::AttachClosed(key, generation, why));
     });
 }
 
@@ -876,6 +899,7 @@ impl App {
             cleared: Default::default(),
             keep: crate::config::get().logs.keep.max(1),
             help_scroll: 0,
+            attach_error: HashMap::new(),
             hscroll: 0,
             help_scroll_seen: std::cell::Cell::new(0),
             detached: HashMap::new(),
@@ -1161,13 +1185,28 @@ impl App {
                 if self.attached.get(&key) != Some(&generation) {
                     return;
                 }
+                // The stream is up again: a later failure is news.
+                self.attach_error.remove(&key);
                 for (name, stream, line) in lines {
                     self.push_log((key.clone(), name), stream, line);
                 }
             }
-            Msg::AttachClosed(key, generation) => {
+            Msg::AttachClosed(key, generation, why) => {
                 if self.attached.get(&key) != Some(&generation) {
                     return;
+                }
+                // Say why once per cause, not on every retry two seconds apart.
+                if let Some(why) = why
+                    && self.attach_error.get(&key) != Some(&why)
+                {
+                    let name = self
+                        .stacks
+                        .iter()
+                        .find(|s| s.key() == key)
+                        .map(|s| s.name())
+                        .unwrap_or_default();
+                    self.set_status(format!("{name}: live logs stopped ({why}); retrying"), true);
+                    self.attach_error.insert(key.clone(), why);
                 }
                 // Reattach on the next discovery pass if the stack is still live. Keep the
                 // history; the seam is marked when the stream comes back.
@@ -3661,7 +3700,7 @@ mod tests {
         let buf = &app.logs[&(key.clone(), "web".to_string())];
         assert_eq!(buf.len(), 1);
         // A closed stream keeps history; the seam is marked when it reattaches.
-        app.handle_msg(Msg::AttachClosed(key.clone(), 2));
+        app.handle_msg(Msg::AttachClosed(key.clone(), 2, None));
         assert_eq!(app.logs[&(key.clone(), "web".to_string())].len(), 1);
         assert!(app.detached.contains_key(&key));
         app.mark_seam(&key, "── stack restarted ──");

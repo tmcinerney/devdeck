@@ -769,3 +769,22 @@ fn a_failed_action_shows_its_cause_not_just_what_was_tried() {
     let status = footer(&app, 200);
     assert!(status.contains("No such file or directory"), "{status}");
 }
+
+#[test]
+fn a_failed_attach_says_why_once_not_on_every_retry() {
+    let mut app = app_stack();
+    let key = app.stacks[0].key();
+    app.attached.insert(key.clone(), 1);
+    let why = Some("connect to native.sock: Connection refused".to_string());
+    app.handle_msg(Msg::AttachClosed(key.clone(), 1, why.clone()));
+    assert!(
+        footer(&app, 200)
+            .contains("live logs stopped (connect to native.sock: Connection refused); retrying"),
+        "{}",
+        footer(&app, 200)
+    );
+    app.status = None;
+    app.attached.insert(key.clone(), 2);
+    app.handle_msg(Msg::AttachClosed(key, 2, why));
+    assert!(!footer(&app, 200).contains("live logs stopped"));
+}

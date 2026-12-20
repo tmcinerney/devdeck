@@ -260,6 +260,7 @@ pub fn attach(socket: &Path) -> Result<Attach> {
     Ok(Attach {
         reader: BufReader::new(stream),
         pending: String::new(),
+        skipped: 0,
     })
 }
 
@@ -269,24 +270,30 @@ pub struct Attach {
     reader: BufReader<UnixStream>,
     /// A line cut short by a timeout, finished by the next read.
     pending: String,
+    /// Lines that didn't parse as an event and were skipped.
+    pub skipped: usize,
 }
 
 impl Attach {
     /// The next event, or `None` when nothing arrives within `quiet` (with `Some`) or
-    /// the stream ends. Errors end the stream too.
+    /// the stream ends. A line that doesn't parse (a devenv upgrade changed an event's
+    /// shape) is skipped and counted, so one odd event can't stop live logs; only an
+    /// I/O error is returned, and it ends the stream.
     pub fn next_within(&mut self, quiet: Option<Duration>) -> Option<Result<AttachEvent>> {
-        if self.reader.get_ref().set_read_timeout(quiet).is_err() {
-            return None;
-        }
+        // macOS refuses to set a timeout on a socket whose peer has closed (EINVAL), but
+        // lines it already sent may still be buffered here: read them anyway. A closed
+        // peer can't block the read; it returns end of stream once they're drained.
+        let _ = self.reader.get_ref().set_read_timeout(quiet);
         loop {
             match self.reader.read_line(&mut self.pending) {
                 Ok(0) => return None,
                 Ok(_) if !self.pending.ends_with('\n') => continue,
                 Ok(_) => {
                     let line = std::mem::take(&mut self.pending);
-                    return Some(
-                        serde_json::from_str::<AttachEvent>(&line).context("parse attach event"),
-                    );
+                    match serde_json::from_str::<AttachEvent>(&line) {
+                        Ok(ev) => return Some(Ok(ev)),
+                        Err(_) => self.skipped += 1,
+                    }
                 }
                 Err(e)
                     if matches!(
@@ -368,5 +375,33 @@ mod tests {
             serde_json::from_str::<AttachEvent>(snap).unwrap(),
             AttachEvent::Snapshot { .. }
         ));
+    }
+
+    #[test]
+    fn a_line_that_does_not_parse_is_skipped_not_the_end_of_the_stream() {
+        use std::os::unix::net::UnixListener;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            let mut req = String::new();
+            BufReader::new(c.try_clone().unwrap())
+                .read_line(&mut req)
+                .unwrap();
+            c.write_all(b"{\"event\":\"snapshot\",\"processes\":[]}\n")
+                .unwrap();
+            c.write_all(b"{\"event\":\"log\",\"name\":7}\n").unwrap();
+            c.write_all(b"not json\n").unwrap();
+            c.write_all(
+                b"{\"event\":\"log\",\"name\":\"web\",\"stream\":\"stdout\",\"line\":\"after\"}\n",
+            )
+            .unwrap();
+        });
+        let mut events = attach(&path).unwrap();
+        let got: Vec<AttachEvent> = events.by_ref().map(|e| e.unwrap()).collect();
+        assert_eq!(got.len(), 2, "{got:?} skipped {}", events.skipped);
+        assert!(matches!(&got[1], AttachEvent::Log { line, .. } if line == "after"));
+        assert_eq!(events.skipped, 2);
     }
 }
