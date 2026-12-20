@@ -259,6 +259,18 @@ pub fn discover_in(base: &Path, pins: &[PathBuf]) -> Vec<Stack> {
     discover_in_all(&[base], pins, false, &[])
 }
 
+/// Whether `dir` and the socket in it belong to this user. A shared `/tmp` lets anyone
+/// make a `devenv-*` folder; one planted by another user could otherwise name this
+/// user's own pid and feed devdeck made-up processes, ports and logs.
+fn owned_by_me(dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid() has no preconditions and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    let mine = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.uid() == me);
+    let socket = dir.join("processes").join("native.sock");
+    mine(dir) && (!socket.exists() || mine(&socket))
+}
+
 /// How long one discovery pass waits for every socket, in total.
 const PROBE_DEADLINE: Duration = Duration::from_millis(2000);
 
@@ -280,7 +292,7 @@ pub fn discover_in_all(
                 continue;
             }
             let runtime = fs::canonicalize(entry.path()).unwrap_or_else(|_| entry.path());
-            if by_key.contains_key(&runtime) {
+            if by_key.contains_key(&runtime) || !owned_by_me(&runtime) {
                 continue;
             }
             let Some(stack) = identify(&runtime) else {
@@ -944,5 +956,16 @@ mod tests {
 
         let garbled = anyhow::anyhow!("unexpected reply").context("list");
         assert!(socket_error(&garbled).contains("protocol"));
+    }
+
+    #[test]
+    fn only_runtime_folders_this_user_owns_are_read() {
+        let mine = tempfile::tempdir().unwrap();
+        assert!(owned_by_me(mine.path()));
+        // SAFETY: geteuid() has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            // Owned by root, as a folder another user planted would be owned by them.
+            assert!(!owned_by_me(Path::new("/")));
+        }
     }
 }
