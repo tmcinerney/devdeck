@@ -435,6 +435,16 @@ fn empty_log_panes_say_why_and_what_to_press() {
 /// A manager on a Unix socket that speaks enough of devenv's protocol: `list`, `logs`
 /// (the last `lines` of each stream) and `attach` (a snapshot, then a short replay).
 fn fake_manager(dir: &Path, stdout: Vec<String>, replay: Vec<&'static str>) -> PathBuf {
+    fake_manager_logging(dir, stdout, replay, None)
+}
+
+/// As `fake_manager`, and after the replay logs a live line every `tick`, if given.
+fn fake_manager_logging(
+    dir: &Path,
+    stdout: Vec<String>,
+    replay: Vec<&'static str>,
+    tick: Option<Duration>,
+) -> PathBuf {
     use std::io::{BufRead, BufReader, Write};
     let sock = dir.join("native.sock");
     let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
@@ -468,8 +478,22 @@ fn fake_manager(dir: &Path, stdout: Vec<String>, replay: Vec<&'static str>) -> P
                         });
                         writeln!(conn, "{ev}").unwrap();
                     }
-                    // Hold the stream open like a live manager.
-                    thread::sleep(Duration::from_secs(30));
+                    match tick {
+                        Some(tick) => {
+                            for i in 0..600 {
+                                let ev = serde_json::json!({
+                                    "event": "log", "name": "api", "stream": "stdout",
+                                    "line": format!("live {i}"),
+                                });
+                                if writeln!(conn, "{ev}").is_err() {
+                                    break;
+                                }
+                                thread::sleep(tick);
+                            }
+                        }
+                        // Hold the stream open like a live manager.
+                        None => thread::sleep(Duration::from_secs(30)),
+                    }
                 }
                 other => panic!("unexpected {other}"),
             }
@@ -820,4 +844,38 @@ fn confirm_overlay() {
     let mut app = demo();
     keys(&mut app, "R");
     insta::assert_snapshot!(frame(&app, W, H));
+}
+
+#[test]
+fn a_process_that_logs_every_50ms_still_shows_its_logs() {
+    // devenv's replay ends at a pause; a process that never pauses used to hold the
+    // attach thread in the replay forever, so the stack showed no lines at all.
+    let dir = tempfile::tempdir().unwrap();
+    let sock = fake_manager_logging(
+        dir.path(),
+        vec![],
+        vec!["replayed"],
+        Some(Duration::from_millis(50)),
+    );
+    let (tx, rx) = mpsc::sync_channel(QUEUE);
+    spawn_attach(tx, PathBuf::from("/fake"), 1, sock, 0);
+    let start = Instant::now();
+    let (mut backlog, mut snapshot, mut live) = (false, false, false);
+    while !(backlog && snapshot && live) && start.elapsed() < Duration::from_secs(5) {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(Msg::Backlog(..)) => backlog = true,
+            Ok(Msg::Attach(_, _, AttachEvent::Snapshot { .. })) => snapshot = true,
+            Ok(Msg::Attach(_, _, AttachEvent::Log { .. })) => live = true,
+            _ => {}
+        }
+    }
+    assert!(
+        backlog && snapshot && live,
+        "backlog {backlog} snapshot {snapshot} live {live}"
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        start.elapsed()
+    );
 }

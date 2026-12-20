@@ -80,6 +80,37 @@ pub fn lines(text: &str) -> Vec<String> {
     text.lines().map(str::to_string).collect()
 }
 
+/// Collect devenv's replay burst after the attach snapshot: log lines until the stream
+/// goes quiet for `quiet`, `longest` has passed, or `cap` lines are in, whichever comes
+/// first. Other events seen meanwhile are held, in order, for the caller to deliver.
+/// `next` reads one event, waiting at most the given time; `None` means nothing came.
+pub fn collect_replay(
+    mut next: impl FnMut(std::time::Duration) -> Option<crate::protocol::AttachEvent>,
+    quiet: std::time::Duration,
+    longest: std::time::Duration,
+    cap: usize,
+) -> (
+    Vec<(String, crate::protocol::LogStream, String)>,
+    Vec<crate::protocol::AttachEvent>,
+) {
+    use crate::protocol::AttachEvent;
+    let end = std::time::Instant::now() + longest;
+    let mut replay = Vec::new();
+    let mut held = Vec::new();
+    while replay.len() < cap {
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        match next(quiet.min(left)) {
+            Some(AttachEvent::Log { name, stream, line }) => replay.push((name, stream, line)),
+            Some(other) => held.push(other),
+            None => break,
+        }
+    }
+    (replay, held)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,5 +174,74 @@ mod tests {
         }];
         let got = merge(read, vec![e("web", Stdout, "x")]);
         assert_eq!(got.len(), 2, "api's x stays; web's x is the replay");
+    }
+
+    #[test]
+    fn a_process_that_never_pauses_still_ends_the_replay() {
+        use crate::protocol::{AttachEvent, LogStream};
+        use std::time::{Duration, Instant};
+        // A line every 5 ms, forever: the stream never goes quiet for 250 ms.
+        let line = |_| {
+            std::thread::sleep(Duration::from_millis(5));
+            Some(AttachEvent::Log {
+                name: "api".into(),
+                stream: LogStream::Stdout,
+                line: "tick".into(),
+            })
+        };
+        let start = Instant::now();
+        let (replay, _) = collect_replay(
+            line,
+            Duration::from_millis(250),
+            Duration::from_secs(5),
+            100,
+        );
+        assert_eq!(replay.len(), 100, "stops at the cap");
+        assert!(start.elapsed() < Duration::from_secs(2));
+
+        let start = Instant::now();
+        let (replay, _) = collect_replay(
+            line,
+            Duration::from_millis(250),
+            Duration::from_millis(200),
+            1_000_000,
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "stops at the deadline"
+        );
+        assert!(replay.len() < 1000);
+    }
+
+    #[test]
+    fn a_quiet_stream_ends_the_replay_and_other_events_are_held() {
+        use crate::protocol::{AttachEvent, LogStream};
+        use std::time::Duration;
+        let mut script = vec![
+            Some(AttachEvent::Log {
+                name: "api".into(),
+                stream: LogStream::Stderr,
+                line: "a".into(),
+            }),
+            Some(AttachEvent::Other),
+            Some(AttachEvent::Log {
+                name: "api".into(),
+                stream: LogStream::Stdout,
+                line: "b".into(),
+            }),
+            None,
+        ]
+        .into_iter();
+        let (replay, held) = collect_replay(
+            |_| script.next().flatten(),
+            Duration::from_millis(250),
+            Duration::from_secs(1),
+            100,
+        );
+        assert_eq!(
+            replay.iter().map(|r| r.2.as_str()).collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+        assert_eq!(held.len(), 1);
     }
 }

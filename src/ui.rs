@@ -688,6 +688,8 @@ fn spawn_refresher(tx: SyncSender<Msg>) {
 
 /// How long a pause ends devenv's replay burst after the snapshot.
 const REPLAY_QUIET: Duration = Duration::from_millis(250);
+/// The longest the replay burst is collected for, however busy the stack.
+const REPLAY_LONGEST: Duration = Duration::from_secs(1);
 
 /// Follow a stack's attach stream on a thread. With `history` above zero, first read
 /// that many lines per process and stream; then, since devenv's replay of its last 50
@@ -740,16 +742,18 @@ fn spawn_attach(
                         return;
                     }
                 };
-                let mut replay = Vec::new();
-                let mut held = Vec::new();
-                while let Some(Ok(ev)) = events.next_within(Some(REPLAY_QUIET)) {
-                    match ev {
-                        AttachEvent::Log { name, stream, line } => {
-                            replay.push((name, stream, line))
-                        }
-                        other => held.push(other),
-                    }
-                }
+                // devenv replays at most 50 lines per process and stream; a process that
+                // logs faster than REPLAY_QUIET would otherwise never let the burst end.
+                let processes = match &first {
+                    AttachEvent::Snapshot { processes } => processes.len().max(1),
+                    _ => 1,
+                };
+                let (replay, held) = crate::backlog::collect_replay(
+                    |quiet| events.next_within(Some(quiet)).and_then(Result::ok),
+                    REPLAY_QUIET,
+                    REPLAY_LONGEST,
+                    100 * processes,
+                );
                 let lines = crate::backlog::merge(read, replay);
                 if tx
                     .send(Msg::Backlog(key.clone(), generation, lines))
