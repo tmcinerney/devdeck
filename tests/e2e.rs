@@ -294,6 +294,31 @@ fn ctrl_c_on_the_dashboard_quits_without_stopping_anything() {
 }
 
 #[test]
+fn sigterm_and_sighup_restore_the_terminal() {
+    need_tmux!();
+    for (sig, code) in [("TERM", 143), ("HUP", 129)] {
+        let t = start(&format!("sig{sig}"));
+        t.wait_for("shop");
+        assert_eq!(t.flag("alternate_on"), "1");
+        let shell = t.flag("pane_pid");
+        let out = Command::new("pkill")
+            .args([&format!("-{sig}"), "-P", &shell])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "pkill found no devdeck under {shell}");
+        t.wait_for(&format!("DEVDECK-EXIT={code}"));
+        assert_eq!(
+            t.flag("alternate_on"),
+            "0",
+            "SIG{sig}: alternate screen left"
+        );
+        assert_eq!(t.flag("cursor_flag"), "1", "SIG{sig}: cursor shown again");
+        assert_eq!(t.flag("mouse_any_flag"), "0", "SIG{sig}: mouse released");
+        assert_eq!(t.calls(), "", "SIG{sig} ran devenv: {}", t.calls());
+    }
+}
+
+#[test]
 fn tasks_list_lazily_run_in_the_overlay_and_esc_returns() {
     need_tmux!();
     let t = start("tasks");

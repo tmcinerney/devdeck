@@ -382,6 +382,7 @@ fn start(mode: Mode, demo: bool) -> Result<Exit> {
     } else {
         spawn_refresher(tx);
     }
+    catch_termination();
     let mut terminal = ratatui::init();
     // ratatui's panic hook restores the terminal; also release the mouse first.
     let previous = std::panic::take_hook();
@@ -395,7 +396,29 @@ fn start(mode: Mode, demo: bool) -> Result<Exit> {
     let result = event_loop(&mut terminal, &mut app, &rx);
     let _ = crossterm::execute!(std::io::stdout(), DisableMouseCapture);
     ratatui::restore();
-    result
+    match TERMINATED.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => result,
+        sig => Err(crate::cli::ExitStatus(128 + sig as u8).into()),
+    }
+}
+
+/// The signal that asked devdeck to leave (SIGTERM, SIGHUP), or 0.
+static TERMINATED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// On SIGTERM or SIGHUP, leave the dashboard the normal way so the terminal is restored
+/// (alternate screen, mouse, cursor), instead of dying with it taken over. The handler
+/// only records the signal; the event loop sees it within one tick.
+fn catch_termination() {
+    extern "C" fn record(sig: libc::c_int) {
+        TERMINATED.store(sig, std::sync::atomic::Ordering::Relaxed);
+    }
+    let handler: extern "C" fn(libc::c_int) = record;
+    for sig in [libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
+        unsafe {
+            libc::signal(sig, handler as libc::sighandler_t);
+        }
+    }
 }
 
 /// Render one frame to text at a given size, after letting attach streams fill in for a
@@ -581,6 +604,9 @@ fn event_loop(
     rx: &Receiver<Msg>,
 ) -> Result<Exit> {
     loop {
+        if TERMINATED.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+            return Ok(Exit::Quit);
+        }
         for _ in 0..DRAIN_PER_FRAME {
             let Ok(msg) = rx.try_recv() else { break };
             app.handle_msg(msg);
