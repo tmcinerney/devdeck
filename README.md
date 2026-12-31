@@ -65,9 +65,19 @@ and the generated file is checked with `devdeck config --check`. Leave `settings
 to keep editing the file by hand. `programs.devdeck.package` defaults to the prebuilt release
 binary; set it to `inputs.devdeck.packages.${pkgs.system}.from-source` to build from source.
 
-Shell completions for bash, zsh and fish are generated from the same definitions as the
-command line, so they never go stale; the Nix package installs them. Otherwise:
-`devdeck completions fish > ~/.config/fish/completions/devdeck.fish`.
+Bash, Zsh and Fish complete commands, flags, stack ids (`--stack <Tab>`) and process
+names (`devdeck logs <Tab>`). Process suggestions follow `--stack` or the current
+stack's folder. In Fish, put `--stack` before the cursor. Outside a stack, suggestions
+are names unique to an answering stack. An offline manager offers no process names.
+
+The Nix package installs the scripts. For other installations, load the script
+from your shell startup file so it matches the installed binary:
+
+| Shell | Startup command |
+|---|---|
+| Bash | `eval "$(devdeck completions bash)"` |
+| Zsh | `source <(devdeck completions zsh)` (after `compinit`) |
+| Fish | `devdeck completions fish \| source` |
 
 From source: `cargo install --path .` (or `devenv shell -- cargo build --release`).
 Then run `devdeck` for the dashboard, or `devdeck demo` to try it over made-up stacks

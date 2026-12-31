@@ -5,6 +5,7 @@ pub mod alerts;
 pub mod args;
 pub mod backlog;
 pub mod cli;
+pub mod completion;
 pub mod config;
 pub mod demo;
 pub mod discovery;

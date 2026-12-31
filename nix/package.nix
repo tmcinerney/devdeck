@@ -15,8 +15,7 @@ rustPlatform.buildRustPackage {
   };
   cargoLock.lockFile = ../Cargo.lock;
   nativeBuildInputs = [ installShellFiles ];
-  # Completions come from the same clap definitions as the command line, so they
-  # can't drift from it.
+  # Generate the shell adapters from the binary they will query at completion time.
   postInstall = lib.optionalString (stdenv.buildPlatform.canExecute stdenv.hostPlatform) ''
     installShellCompletion --cmd devdeck \
       --bash <($out/bin/devdeck completions bash) \

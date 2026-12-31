@@ -4,6 +4,8 @@
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
+use crate::completion::RuntimeValue;
+
 /// See and control every running devenv stack on this machine.
 ///
 /// With no command, opens the dashboard. Process commands find the stack from --stack,
@@ -21,7 +23,7 @@ pub struct Cli {
 pub struct StackArg {
     /// Stack to act on: its id from `devdeck ls` (e.g. `shop-login/api`), its
     /// name, its folder, or a unique part of its id.
-    #[arg(long, short = 's')]
+    #[arg(long, short = 's', add = RuntimeValue::Stack)]
     pub stack: Option<String>,
 }
 
@@ -63,6 +65,7 @@ pub enum Cmd {
     /// process. Both streams print to stdout. With --grep, exits 1 when nothing matched.
     Logs {
         /// Process names, as `devdeck ps` shows them; omit for every process in the stack.
+        #[arg(add = RuntimeValue::Process)]
         processes: Vec<String>,
         #[command(flatten)]
         stack: StackArg,
@@ -97,7 +100,7 @@ pub enum Cmd {
     /// Start processes that are stopped (dependencies start first).
     Start {
         /// Process names, as `devdeck ps` shows them.
-        #[arg(required_unless_present = "all")]
+        #[arg(required_unless_present = "all", add = RuntimeValue::Process)]
         processes: Vec<String>,
         /// Every process in the stack.
         #[arg(long, short = 'a', conflicts_with = "processes")]
@@ -108,7 +111,7 @@ pub enum Cmd {
     /// Stop processes; the stack's manager keeps running.
     Stop {
         /// Process names, as `devdeck ps` shows them.
-        #[arg(required_unless_present = "all")]
+        #[arg(required_unless_present = "all", add = RuntimeValue::Process)]
         processes: Vec<String>,
         /// Every process in the stack.
         #[arg(long, short = 'a', conflicts_with = "processes")]
@@ -119,7 +122,7 @@ pub enum Cmd {
     /// Restart processes.
     Restart {
         /// Process names, as `devdeck ps` shows them.
-        #[arg(required_unless_present = "all")]
+        #[arg(required_unless_present = "all", add = RuntimeValue::Process)]
         processes: Vec<String>,
         /// Every process in the stack that has been started (never-started ones stay so).
         #[arg(long, short = 'a', conflicts_with = "processes")]
@@ -141,12 +144,14 @@ pub enum Cmd {
     /// Hand the terminal to `devenv processes attach` for a stack; with no stack, choose one.
     Attach {
         /// Stack id, name, folder or unique part of its id. Omit to choose interactively.
+        #[arg(add = RuntimeValue::Stack)]
         stack: Option<String>,
     },
     /// Start a stopped stack in the background (`devenv up -d` in its folder).
     Up {
         /// Stacks (ids, names, unique parts) or devenv folders; several start one by one.
         /// Omit to start the current folder's stack.
+        #[arg(add = RuntimeValue::StackOrFolder)]
         stacks: Vec<String>,
         #[command(flatten)]
         stack: StackArg,
@@ -225,6 +230,7 @@ pub enum Cmd {
     /// Shut a stack down (`devenv processes down`): its processes and its manager.
     Down {
         /// Stacks to shut down; omit for the current folder's stack.
+        #[arg(add = RuntimeValue::Stack)]
         stacks: Vec<String>,
         #[command(flatten)]
         stack: StackArg,
@@ -235,6 +241,7 @@ pub enum Cmd {
     /// Print a process's port: the one named, or the preferred one (http, https, ui, web).
     Port {
         /// Process name, as `devdeck ps` shows it.
+        #[arg(add = RuntimeValue::Process)]
         process: String,
         /// Port name, as `devdeck ps` shows it (e.g. http); omit for the preferred one.
         name: Option<String>,
@@ -287,8 +294,9 @@ pub enum Cmd {
     /// Print a shell completion script, generated from these commands.
     ///
     /// fish: `devdeck completions fish > ~/.config/fish/completions/devdeck.fish`.
-    /// zsh: write `_devdeck` into a folder on $fpath. bash: `source <(devdeck completions bash)`.
-    /// The Nix package installs all three.
+    /// zsh: write `_devdeck` into a folder on $fpath. bash: `eval "$(devdeck completions bash)"`.
+    /// Bash, Zsh and Fish complete stack ids and process names at runtime. The Nix
+    /// package installs all three scripts.
     Completions {
         /// The shell to generate for.
         shell: clap_complete::Shell,

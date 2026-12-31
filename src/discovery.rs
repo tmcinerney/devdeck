@@ -243,13 +243,28 @@ pub enum Health {
 
 pub fn discover() -> Vec<Stack> {
     let cfg = crate::config::get();
+    discover_config(&cfg, cfg.worktrees, Some(PROBE_DEADLINE))
+}
+
+/// Tab completion does not run `git worktree list` or print configuration warnings.
+/// Stack ids don't need socket probes; process names get a short total probe budget.
+pub(crate) fn discover_for_completion(processes: bool) -> Vec<Stack> {
+    let (cfg, _) = crate::config::load_or_defaults();
+    discover_config(&cfg, false, processes.then_some(Duration::from_millis(100)))
+}
+
+fn discover_config(
+    cfg: &crate::config::Config,
+    worktrees: bool,
+    probe_deadline: Option<Duration>,
+) -> Vec<Stack> {
     let bases: Vec<&Path> = cfg.runtime_dirs.iter().map(PathBuf::as_path).collect();
     let bindings = if cfg.available {
         crate::trust::bindings()
     } else {
         Vec::new()
     };
-    discover_in_all(&bases, &cfg.pins, cfg.worktrees, &bindings)
+    discover_with(&bases, &cfg.pins, worktrees, &bindings, probe_deadline)
 }
 
 /// Discovery in one folder for tests. It never looks for stopped worktrees: those come
@@ -280,6 +295,16 @@ pub fn discover_in_all(
     worktrees: bool,
     bindings: &[crate::trust::Binding],
 ) -> Vec<Stack> {
+    discover_with(bases, pins, worktrees, bindings, Some(PROBE_DEADLINE))
+}
+
+fn discover_with(
+    bases: &[&Path],
+    pins: &[PathBuf],
+    worktrees: bool,
+    bindings: &[crate::trust::Binding],
+    probe_deadline: Option<Duration>,
+) -> Vec<Stack> {
     let mut by_key: BTreeMap<PathBuf, Stack> = BTreeMap::new();
 
     // Identify live managers synchronously (cheap), then ask their sockets in parallel
@@ -298,18 +323,20 @@ pub fn discover_in_all(
             let Some(stack) = identify(&runtime) else {
                 continue;
             };
-            let socket = stack.socket().expect("identified stacks have a runtime");
-            let tx = tx.clone();
-            let key = runtime.clone();
-            thread::spawn(move || {
-                let _ = tx.send((key, protocol::list(&socket)));
-            });
-            asked += 1;
+            if probe_deadline.is_some() {
+                let socket = stack.socket().expect("identified stacks have a runtime");
+                let tx = tx.clone();
+                let key = runtime.clone();
+                thread::spawn(move || {
+                    let _ = tx.send((key, protocol::list(&socket)));
+                });
+                asked += 1;
+            }
             by_key.insert(runtime, stack);
         }
     }
     drop(tx);
-    let until = Instant::now() + PROBE_DEADLINE;
+    let until = Instant::now() + probe_deadline.unwrap_or_default();
     for _ in 0..asked {
         let Some(left) = until.checked_duration_since(Instant::now()) else {
             break;
@@ -330,10 +357,13 @@ pub fn discover_in_all(
         }
     }
     for stack in by_key.values_mut() {
-        if stack.unresponsive && stack.error.is_none() {
+        if stack.unresponsive
+            && stack.error.is_none()
+            && let Some(deadline) = probe_deadline
+        {
             stack.error = Some(format!(
                 "manager is running but didn't answer within {}s",
-                PROBE_DEADLINE.as_secs()
+                deadline.as_secs_f32()
             ));
         }
     }
