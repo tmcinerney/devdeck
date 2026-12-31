@@ -133,12 +133,16 @@ fn start(name: &str) -> Tmux {
 
 /// `start`, running `devdeck ARGS`.
 fn start_with(name: &str, args: &str) -> Tmux {
+    start_fixture(name, args, |root, _| fake_manager(&root.join("r")))
+}
+
+fn start_fixture(name: &str, args: &str, prepare: impl FnOnce(&Path, &Path)) -> Tmux {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let stack = root.join("shop");
     std::fs::create_dir_all(&stack).unwrap();
     std::fs::create_dir_all(root.join("r")).unwrap();
-    fake_manager(&root.join("r"));
+    prepare(root, &stack);
     let devenv = root.join("devenv");
     let calls = root.join("calls");
     std::fs::write(
@@ -238,6 +242,52 @@ macro_rules! need_tmux {
             return;
         }
     };
+}
+
+#[test]
+fn worktrees_show_and_remeasure_disk_for_a_stopped_stack() {
+    need_tmux!();
+    let state = ".devenv/state/db";
+    let t = start_fixture("worktree-disk", "", |_, stack| {
+        let git = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(stack)
+            .output()
+            .unwrap();
+        assert!(
+            git.status.success(),
+            "git init: {}",
+            String::from_utf8_lossy(&git.stderr)
+        );
+        std::fs::create_dir_all(stack.join(".devenv/state")).unwrap();
+        std::fs::write(stack.join(state), vec![1; 1024 * 1024]).unwrap();
+    });
+    t.wait_for("shop");
+    t.keys(&["B"]);
+    let first = t.wait_for("1.0 MiB");
+    assert!(
+        first.contains("Worktrees") && first.contains("shop stopped"),
+        "{first}"
+    );
+    t.keys(&["B"]);
+    t.wait_for("q quit");
+    t.keys(&["m"]);
+    t.wait_for("mouse off");
+    t.keys(&["B"]);
+    t.wait_for("1.0 MiB");
+    std::fs::write(
+        t.dir.path().join("shop").join(state),
+        vec![1; 2 * 1024 * 1024],
+    )
+    .unwrap();
+    t.keys(&["r"]);
+    t.wait_for("2.0 MiB");
+    t.keys(&["B"]);
+    t.wait_for("q quit");
+    t.keys(&["q"]);
+    t.wait_for("DEVDECK-EXIT=0");
+    assert_eq!(t.flag("alternate_on"), "0");
+    assert_eq!(t.calls(), "");
 }
 
 #[test]

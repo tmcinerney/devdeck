@@ -336,12 +336,22 @@ fn worktrees_group_under_their_repo_with_flags() {
             worktrees: vec![worktree("/home/dev/src/blog", "main", 0, 0, 2)],
         },
     ];
-    app.handle_msg(Msg::Panel(panels::PanelMsg::Worktrees(request, repos)));
+    let disk = [
+        (shop.worktree.clone().unwrap(), Some(2 << 30)),
+        (blog.worktree.clone().unwrap(), Some(512 << 20)),
+    ]
+    .into_iter()
+    .collect();
+    app.handle_msg(Msg::Panel(panels::PanelMsg::Worktrees(
+        request, repos, disk,
+    )));
     let text = frame(&app, W, H);
     insta::assert_snapshot!(text);
     let small = frame(&app, 80, 24);
     assert!(
-        small.contains("shop-login  login-fix") && small.contains("idle 30d"),
+        small.contains("shop-login  login-fix")
+            && small.contains("2.0 GiB")
+            && small.contains("idle 30d"),
         "{small}"
     );
     // Enter on blog's worktree selects its stopped stack and closes the overlay.

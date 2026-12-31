@@ -358,7 +358,7 @@ struct App {
 }
 
 /// Keys that act on a stack, read this machine or run devenv: inert in `devdeck demo`.
-const DEMO_INERT: &str = "rsSRxDoOWa!ibBPUet";
+const DEMO_INERT: &str = "rsSRxDoOWa!ibPUet";
 
 pub fn run(mode: Mode) -> Result<Exit> {
     start(mode, false)
@@ -450,6 +450,7 @@ pub fn snapshot(
     let (tx, rx) = mpsc::sync_channel(QUEUE);
     let mut app = App::new(mode, tx);
     if demo {
+        app.demo = true;
         load_demo(&mut app);
     } else {
         app.handle_msg(Msg::Stacks(discovery::discover()));

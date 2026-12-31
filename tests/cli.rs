@@ -98,6 +98,109 @@ fn ps_lists_the_live_stack() {
 }
 
 #[test]
+fn disk_ranks_stopped_worktrees_and_ls_all_repeats_the_checkout_total() {
+    use std::fs;
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let e = Env {
+        runtime: root.join("r"),
+        config: root.join("config.toml"),
+        _dir: dir,
+    };
+    let shop = root.join("shop");
+    let api = shop.join("api");
+    let worker = shop.join("worker");
+    let archive = root.join("archive");
+    fs::create_dir_all(api.join(".devenv/state")).unwrap();
+    fs::create_dir_all(worker.join("node_modules")).unwrap();
+    fs::create_dir_all(archive.join(".venv")).unwrap();
+    let init = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&shop)
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "{}", text(&init.stderr));
+    fs::write(api.join(".devenv/state/db"), vec![1; 128 * 1024]).unwrap();
+    fs::write(worker.join("node_modules/pkg"), [1; 8192]).unwrap();
+    fs::write(archive.join(".venv/lib"), [1; 4096]).unwrap();
+    fs::write(
+        root.join("allowed"),
+        format!(
+            "{}\n{}\n{}\n",
+            api.display(),
+            worker.display(),
+            archive.display()
+        ),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let output = command(&e, args)
+            .env("DEVDECK_AVAILABLE", "1")
+            .env("DEVENV_HOME", &root)
+            .env("DEVDECK_PIN", &api)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        output.stdout
+    };
+    let json =
+        |args: &[&str]| serde_json::from_slice::<Vec<serde_json::Value>>(&run(args)).unwrap();
+    let du = json(&["du", "--json"]);
+    assert_eq!(du.len(), 2, "{du:?}");
+    assert_eq!(du[0]["path"], shop.to_str().unwrap());
+    assert_eq!(du[1]["path"], archive.to_str().unwrap());
+    let blocks = |p: &Path, paths: &[&str]| -> u64 {
+        paths
+            .iter()
+            .map(|part| fs::metadata(p.join(part)).unwrap().blocks() * 512)
+            .sum()
+    };
+    let shop_bytes = blocks(
+        &shop,
+        &[
+            "api/.devenv",
+            "api/.devenv/state",
+            "api/.devenv/state/db",
+            "worker/node_modules",
+            "worker/node_modules/pkg",
+        ],
+    );
+    let archive_bytes = blocks(&archive, &[".venv", ".venv/lib"]);
+    assert_eq!(du[0]["disk_bytes"], shop_bytes);
+    assert_eq!(du[1]["disk_bytes"], archive_bytes);
+    let listed = json(&["ls", "--all", "--json"]);
+    assert_eq!(listed.len(), 3, "{listed:?}");
+    for (p, bytes) in [
+        (&api, shop_bytes),
+        (&worker, shop_bytes),
+        (&archive, archive_bytes),
+    ] {
+        let row = listed
+            .iter()
+            .find(|r| r["root"] == p.to_str().unwrap())
+            .unwrap();
+        assert_eq!(row["disk_bytes"], bytes);
+        assert_eq!(row["live"], false);
+        assert!(
+            du.iter().any(|d| d["disk_bytes"] == bytes
+                && d["stacks"].as_array().unwrap().contains(&row["id"]))
+        );
+    }
+    let default = json(&["ls", "--json"]);
+    assert_eq!(default.len(), 1);
+    assert!(default[0].get("disk_bytes").is_none());
+    let human = run(&["du"]);
+    let human = text(&human);
+    assert!(
+        human.find(shop.to_str().unwrap()).unwrap()
+            < human.find(archive.to_str().unwrap()).unwrap()
+    );
+    let human = run(&["ls", "--all"]);
+    assert!(text(&human).lines().next().unwrap().contains("DISK"));
+}
+
+#[test]
 fn grep_exits_0_on_a_match_1_on_none_and_2_on_an_error() {
     let e = env();
     let hit = devdeck(&e, &["logs", "web", "--grep", "timeout"]);

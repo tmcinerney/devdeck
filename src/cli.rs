@@ -6,6 +6,7 @@
 //! holds the current directory, or the only running stack with a process of that name.
 //! Every listing has `--json`. Commands exit non-zero when they fail.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -14,6 +15,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::actions::{self, Action, Target};
 use crate::discovery::{self, Stack};
+use crate::disk;
 use crate::protocol::{self, AttachEvent, LogStream, Phase};
 
 /// A command's chosen exit status, for an outcome that isn't an error: a search that
@@ -183,8 +185,22 @@ pub fn ls(all: bool, group: Option<&str>, json: bool) -> Result<()> {
         }
         stacks.retain(|s| crate::groups::group_of(s).as_deref() == Some(g));
     }
+    let disk = all.then(|| disk::measure(disk::roots(&stacks)));
+    let bytes = |s: &Stack| {
+        let totals = disk.as_ref()?;
+        totals.get(disk::root(s)?).copied().flatten()
+    };
     if json {
-        let out: Vec<_> = stacks.iter().map(stack_json).collect();
+        let out: Vec<_> = stacks
+            .iter()
+            .map(|s| {
+                let mut row = stack_json(s);
+                if all {
+                    row["disk_bytes"] = serde_json::json!(bytes(s));
+                }
+                row
+            })
+            .collect();
         println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
     }
@@ -194,17 +210,73 @@ pub fn ls(all: bool, group: Option<&str>, json: bool) -> Result<()> {
         .max()
         .unwrap_or(5)
         .max(5);
-    println!("{:<w$}  {:<12}  {:<28}  PATH", "STACK", "STATE", "BRANCH");
+    print!("{:<w$}  {:<12}  {:<28}  ", "STACK", "STATE", "BRANCH");
+    if all {
+        print!("{:>10}  ", "DISK");
+    }
+    println!("PATH");
     for s in &stacks {
-        println!(
-            "{:<w$}  {:<12}  {:<28}  {}",
+        print!(
+            "{:<w$}  {:<12}  {:<28}  ",
             s.id(),
             state_label(s),
             s.branch.as_deref().unwrap_or("-"),
-            s.root.display()
         );
+        if all {
+            print!("{:>10}  ", disk::human(bytes(s)));
+        }
+        println!("{}", s.root.display());
         if let Some(e) = &s.error {
             println!("{:<w$}  ! {e}", "");
+        }
+    }
+    Ok(())
+}
+
+/// `devdeck du`: one line per checkout, or stack folder when outside Git.
+pub fn du(json: bool) -> Result<()> {
+    #[derive(serde::Serialize)]
+    struct Row<'a> {
+        path: &'a Path,
+        stacks: Vec<String>,
+        disk_bytes: Option<u64>,
+    }
+
+    let stacks = discovery::discover();
+    let mut checkouts: BTreeMap<&Path, Vec<String>> = BTreeMap::new();
+    for s in &stacks {
+        if let Some(root) = disk::root(s) {
+            checkouts.entry(root).or_default().push(s.id());
+        }
+    }
+    let totals = disk::measure(checkouts.keys().map(|p| p.to_path_buf()));
+    let mut rows: Vec<_> = checkouts
+        .into_iter()
+        .map(|(path, mut stacks)| {
+            stacks.sort_unstable();
+            Row {
+                path,
+                stacks,
+                disk_bytes: totals[path],
+            }
+        })
+        .collect();
+    rows.sort_unstable_by(|a, b| {
+        b.disk_bytes
+            .cmp(&a.disk_bytes)
+            .then_with(|| a.path.cmp(b.path))
+    });
+    if json {
+        println!("{}", serde_json::to_string_pretty(&rows)?);
+    } else {
+        println!("{:>10}  {:<20}  PATH", "DISK", "STACKS");
+        for row in rows {
+            println!(
+                "{:>10}  {:<20}  {}",
+                disk::human(row.disk_bytes),
+                row.stacks.join(", "),
+                row.path.display()
+            );
         }
     }
     Ok(())

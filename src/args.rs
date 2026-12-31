@@ -35,13 +35,22 @@ pub enum Cmd {
     /// List stacks: running ones, shared ones, and with --all every stopped one that
     /// could be started (folders devenv is allowed in, and other worktrees of running repos).
     Ls {
-        /// Also list stopped stacks that could be started.
+        /// Include startable stopped stacks and show disk use per worktree.
         #[arg(long, short = 'a', visible_alias = "available")]
         all: bool,
         /// Only stacks in this group (config `groups`, matched by git remote owner).
         #[arg(long, short = 'g', value_name = "GROUP")]
         group: Option<String>,
         /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show disk use for running and stopped stacks, one row per worktree, largest first.
+    ///
+    /// Counts allocated bytes in local state, dependency and build directories.
+    /// Does not follow symlinks or include the Nix store and external state.
+    Du {
+        /// Print JSON with exact disk_bytes.
         #[arg(long)]
         json: bool,
     },
