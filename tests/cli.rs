@@ -98,7 +98,7 @@ fn ps_lists_the_live_stack() {
 }
 
 #[test]
-fn disk_ranks_stopped_worktrees_and_ls_all_repeats_the_checkout_total() {
+fn disk_ranks_stopped_worktrees_and_ls_all_json_opts_in_to_totals() {
     use std::fs;
     use std::os::unix::fs::MetadataExt;
     let dir = tempfile::tempdir().unwrap();
@@ -134,13 +134,16 @@ fn disk_ranks_stopped_worktrees_and_ls_all_repeats_the_checkout_total() {
         ),
     )
     .unwrap();
-    let run = |args: &[&str]| {
-        let output = command(&e, args)
+    let output = |args: &[&str]| {
+        command(&e, args)
             .env("DEVDECK_AVAILABLE", "1")
             .env("DEVENV_HOME", &root)
             .env("DEVDECK_PIN", &api)
             .output()
-            .unwrap();
+            .unwrap()
+    };
+    let run = |args: &[&str]| {
+        let output = output(args);
         assert!(output.status.success(), "{}", text(&output.stderr));
         output.stdout
     };
@@ -169,7 +172,7 @@ fn disk_ranks_stopped_worktrees_and_ls_all_repeats_the_checkout_total() {
     let archive_bytes = blocks(&archive, &[".venv", ".venv/lib"]);
     assert_eq!(du[0]["disk_bytes"], shop_bytes);
     assert_eq!(du[1]["disk_bytes"], archive_bytes);
-    let listed = json(&["ls", "--all", "--json"]);
+    let mut listed = json(&["ls", "--all", "--json", "--disk"]);
     assert_eq!(listed.len(), 3, "{listed:?}");
     for (p, bytes) in [
         (&api, shop_bytes),
@@ -187,17 +190,45 @@ fn disk_ranks_stopped_worktrees_and_ls_all_repeats_the_checkout_total() {
                 && d["stacks"].as_array().unwrap().contains(&row["id"]))
         );
     }
+    for row in &mut listed {
+        row.as_object_mut().unwrap().remove("disk_bytes");
+    }
+    assert_eq!(json(&["ls", "--all", "--json"]), listed);
     let default = json(&["ls", "--json"]);
     assert_eq!(default.len(), 1);
     assert!(default[0].get("disk_bytes").is_none());
-    let human = run(&["du"]);
-    let human = text(&human);
+    for (args, missing) in [
+        (["ls", "--all", "--disk"], "--json"),
+        (["ls", "--json", "--disk"], "--all"),
+    ] {
+        let rejected = output(&args);
+        let error = text(&rejected.stderr);
+        assert_eq!(rejected.status.code(), Some(2), "{error}");
+        assert!(
+            error.contains("required") && error.contains(missing),
+            "{error}"
+        );
+    }
+    let du_text = run(&["du"]);
+    let du_text = text(&du_text);
     assert!(
-        human.find(shop.to_str().unwrap()).unwrap()
-            < human.find(archive.to_str().unwrap()).unwrap()
+        du_text.find(shop.to_str().unwrap()).unwrap()
+            < du_text.find(archive.to_str().unwrap()).unwrap()
     );
-    let human = run(&["ls", "--all"]);
-    assert!(text(&human).lines().next().unwrap().contains("DISK"));
+    let ls_text = run(&["ls", "--all"]);
+    let ls_text = text(&ls_text);
+    assert!(ls_text.lines().next().unwrap().contains("DISK"));
+    for (checkout, stack_path) in [(&shop, &api), (&shop, &worker), (&archive, &archive)] {
+        let du_line = du_text
+            .lines()
+            .find(|l| l.ends_with(checkout.to_str().unwrap()))
+            .unwrap();
+        let disk = du_line.trim_start().split_once("  ").unwrap().0;
+        assert!(
+            ls_text.contains(&format!("{disk}  {}", stack_path.display())),
+            "{ls_text}"
+        );
+    }
 }
 
 #[test]

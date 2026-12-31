@@ -55,7 +55,12 @@ fn run() -> Result<()> {
     match cli.command.unwrap_or(Cmd::Ui) {
         Cmd::Ui => dashboard(),
         Cmd::Demo => ui::run_demo(),
-        Cmd::Ls { all, group, json } => cli::ls(all, group.as_deref(), json),
+        Cmd::Ls {
+            all,
+            group,
+            json,
+            disk,
+        } => cli::ls(all, group.as_deref(), json, disk),
         Cmd::Du { json } => cli::du(json),
         Cmd::Ps { stack, usage, json } => cli::ps(stack.stack.as_deref(), json, usage),
         Cmd::Logs {

@@ -169,7 +169,7 @@ fn stack_json(s: &Stack) -> serde_json::Value {
 }
 
 /// `devdeck ls`: one line per stack.
-pub fn ls(all: bool, group: Option<&str>, json: bool) -> Result<()> {
+pub fn ls(all: bool, group: Option<&str>, json: bool, disk: bool) -> Result<()> {
     let mut stacks = live_stacks(all);
     if let Some(g) = group {
         if !crate::config::get().groups.contains_key(g) {
@@ -185,17 +185,15 @@ pub fn ls(all: bool, group: Option<&str>, json: bool) -> Result<()> {
         }
         stacks.retain(|s| crate::groups::group_of(s).as_deref() == Some(g));
     }
-    let disk = all.then(|| disk::measure(disk::roots(&stacks)));
-    let bytes = |s: &Stack| {
-        let totals = disk.as_ref()?;
-        totals.get(disk::root(s)?).copied().flatten()
-    };
+    // Polling clients use --all --json. Only walk the disk for text or explicit opt-in.
+    let totals = (all && (!json || disk)).then(|| disk::measure(disk::roots(&stacks)));
+    let bytes = |s: &Stack| totals.as_ref()?.get(disk::root(s)?).copied().flatten();
     if json {
         let out: Vec<_> = stacks
             .iter()
             .map(|s| {
                 let mut row = stack_json(s);
-                if all {
+                if totals.is_some() {
                     row["disk_bytes"] = serde_json::json!(bytes(s));
                 }
                 row

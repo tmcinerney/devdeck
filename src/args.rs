@@ -35,7 +35,7 @@ pub enum Cmd {
     /// List stacks: running ones, shared ones, and with --all every stopped one that
     /// could be started (folders devenv is allowed in, and other worktrees of running repos).
     Ls {
-        /// Include startable stopped stacks and show disk use per worktree.
+        /// Include startable stopped stacks; show disk use in text output.
         #[arg(long, short = 'a', visible_alias = "available")]
         all: bool,
         /// Only stacks in this group (config `groups`, matched by git remote owner).
@@ -44,6 +44,9 @@ pub enum Cmd {
         /// Print JSON.
         #[arg(long)]
         json: bool,
+        /// Measure and include disk_bytes in JSON (requires --all and --json).
+        #[arg(long, requires_all = ["all", "json"])]
+        disk: bool,
     },
     /// Show disk use for running and stopped stacks, one row per worktree, largest first.
     ///

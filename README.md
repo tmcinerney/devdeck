@@ -84,7 +84,7 @@ no manager answering).
 |---|---|
 | `devdeck` / `devdeck ui` | The dashboard |
 | `devdeck demo` | The dashboard over made-up stacks, to try it without devenv; keys that would act on a stack only say what they would do |
-| `devdeck ls [-a]` | Stacks and their state; `-a` (`--all`, also `--available`) adds startable stopped stacks and disk use per worktree |
+| `devdeck ls [-a]` | Stacks and their state; `-a` (`--all`, also `--available`) adds startable stopped stacks and shows disk use in text output |
 | `devdeck du` | Disk use of running and stopped stacks, one row per worktree, largest first |
 | `devdeck ports [-a]` | Ports of every running stack's processes, with clashes; exits 1 if there is one |
 | `devdeck worktrees` | Every worktree of each repo with a stack: branch against main, last commit, merged/idle/changes/in-use flags, stacks |
@@ -106,9 +106,10 @@ no manager answering).
 | `devdeck config [--init\|--path\|--check [FILE]] [--json]` | Settings in effect and where each came from; `--check` exits 1 on a bad file |
 
 `devdeck du --json` lists `path`, `stacks`, and `disk_bytes` per worktree (or stack
-folder outside Git). `devdeck ls --all --json` repeats the same `disk_bytes` on each
-stack row in that worktree; don't sum those rows. A missing or unreadable worktree
-has no total (`null` in JSON), and unreadable entries within a worktree are skipped.
+folder outside Git). `devdeck ls --all --json` does not measure disk use. Add `--disk`
+to opt in: `devdeck ls --all --json --disk` repeats the same `disk_bytes` on each stack
+row in that worktree; don't sum those rows. A missing or unreadable worktree has no
+total (`null` in JSON), and unreadable entries within a worktree are skipped.
 
 Disk use is allocated space in `.devenv` (including local database state), `.direnv`,
 `node_modules`, `.venv`, `target`, `pgdata` and `postgres-data` directories within the
