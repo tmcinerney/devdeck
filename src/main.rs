@@ -56,7 +56,6 @@ fn run() -> Result<()> {
         Cmd::Ui => dashboard(),
         Cmd::Demo => ui::run_demo(),
         Cmd::Ls { all, group, json } => cli::ls(all, group.as_deref(), json),
-        Cmd::StackAction(args) => devdeck::stack_action::run(args),
         Cmd::Ps { stack, usage, json } => cli::ps(stack.stack.as_deref(), json, usage),
         Cmd::Logs {
             processes,
@@ -141,6 +140,7 @@ fn run() -> Result<()> {
             cmd,
         } => jump::shell_cmd(stack.stack.as_deref(), &cmd, dry_run),
         Cmd::Edit { stack } => jump::edit_cmd(stack.stack.as_deref()),
+        Cmd::StackAction(args) => devdeck::stack_action::run(args),
         Cmd::Run {
             task,
             stack,
