@@ -42,15 +42,22 @@ devdeck rather than adding a shell command to the plugin.
   view in its workspace. **Dashboard** opens the machine-wide devdeck TUI.
 - Port buttons open localhost in the desktop browser. A port is a binding, not a
   health check. Buttons for stopped, never-started, exited and failed processes
-  are disabled. **Refresh stacks** refreshes immediately; otherwise the open
-  panel refreshes every five seconds.
+  are disabled.
+- The visible panel follows `devdeck stream --json`, which publishes a complete
+  snapshot when stack state changes. Hiding or closing the panel stops the feed.
+  **Refresh stacks** reconnects for a fresh snapshot and can retry after a feed
+  error. Older devdeck binaries without `stream` use `devdeck ls --all --json`
+  every five seconds while the panel is visible instead.
 
-The panel only shows stacks found by `devdeck ls --all --json`, including stopped
-stacks known to `devenv allow` or related running worktrees. It doesn't scan for
+The feed and the older listing use the same discovery, including stopped stacks
+known to `devenv allow` or related running worktrees. The panel doesn't scan for
 undeclared folders or look up stacks in SSH, remote or WSL workspaces. A folder
 workspace does not absorb nested Git checkouts or linked worktrees. Attach is
 unavailable when multiple managers share a folder; exact process actions and
 shutdown can still target the selected manager.
+
+Stack actions always run a fresh `devdeck ls --all --json` preflight; the
+display feed never authorizes a command.
 
 **Shut down** and **Terminate manager** send only SIGTERM to the confirmed
 manager, not to other stacks, with no forced kill or automatic retry. Terminate
@@ -79,7 +86,12 @@ orca plugin check ./integrations/orca-plugin --json
 ```
 
 The tests use temporary fixtures and the installed Orca SDK's stand-in host; no
-live stacks or user settings are touched. For a desktop-rendered fixture replay,
+live stacks or user settings are touched. To also test a real stream, set
+`DEVDECK_ORCA_TEST_STREAM` to the absolute path of a built devdeck with
+`stream --json` when running `plugin test`. The test gives that process an
+isolated runtime directory, empty config and temporary devenv allow list.
+
+For a desktop-rendered fixture replay,
 run the following with Orca's window hidden or minimized:
 
 ```sh

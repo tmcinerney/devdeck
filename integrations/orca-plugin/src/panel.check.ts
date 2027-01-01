@@ -1,9 +1,10 @@
 import { defineCheck } from 'orca/testing'
 import { backend, context, frontend } from './fixtures'
-import type { Snapshot } from './protocol'
+import type { Snapshot, WatchResult } from './protocol'
 
 function fixture(snapshot: Snapshot, theme: 'light' | 'dark' = 'dark') {
-  return { results: { 'workspace.readContext': context }, requests: { 'devdeck.snapshot': snapshot }, theme }
+  const first = { mode: snapshot.kind === 'local' ? 'legacy' : 'unavailable', snapshot } satisfies WatchResult
+  return { results: { 'workspace.readContext': context }, requests: { 'devdeck.watch': first }, theme }
 }
 
 export default defineCheck({
