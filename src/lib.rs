@@ -8,6 +8,7 @@ pub mod cli;
 pub mod config;
 pub mod demo;
 pub mod discovery;
+mod disk;
 pub mod groups;
 pub mod health;
 pub mod jump;

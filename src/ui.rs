@@ -73,7 +73,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("!", "a shell in the stack's environment (exit returns)"),
             ("i", "open the stack's folder in the editor"),
             ("b", "the stack's tasks: list and run them"),
-            ("B", "every worktree: branch vs main, idle, merged"),
+            ("B", "worktrees: branch, disk, flags; r to refresh"),
             ("P", "every port of every stack, with clashes"),
             ("U", "CPU and memory per process and stack, live"),
         ],
@@ -358,7 +358,7 @@ struct App {
 }
 
 /// Keys that act on a stack, read this machine or run devenv: inert in `devdeck demo`.
-const DEMO_INERT: &str = "rsSRxDoOWa!ibBPUet";
+const DEMO_INERT: &str = "rsSRxDoOWa!ibPUet";
 
 pub fn run(mode: Mode) -> Result<Exit> {
     start(mode, false)
@@ -450,6 +450,7 @@ pub fn snapshot(
     let (tx, rx) = mpsc::sync_channel(QUEUE);
     let mut app = App::new(mode, tx);
     if demo {
+        app.demo = true;
         load_demo(&mut app);
     } else {
         app.handle_msg(Msg::Stacks(discovery::discover()));

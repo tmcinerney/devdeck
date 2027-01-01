@@ -4,6 +4,7 @@
 //! dashboard is as it was.
 
 use super::*;
+use crate::disk;
 use crate::launcher::{self, Task};
 use crate::ports::{self, PortRow};
 use crate::resources::{self, StackUsage};
@@ -11,6 +12,7 @@ use crate::worktrees::{self, Repo};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use unicode_width::UnicodeWidthStr;
 
 /// The open overlay.
 pub(super) enum Panel {
@@ -61,8 +63,9 @@ pub(super) struct Ports {
 }
 
 pub(super) struct Worktrees {
-    /// None while git is asked.
+    /// None while the worktrees are surveyed and measured.
     pub(super) repos: Option<Vec<Repo>>,
+    disk: disk::Totals,
     /// Index into every worktree row, across repos.
     pub(super) sel: usize,
     pub(super) request: u64,
@@ -85,8 +88,8 @@ pub(super) enum PanelMsg {
     Line(u64, String),
     /// A task finished: run generation, stack id, task, success, how it ended, duration.
     Done(u64, String, String, bool, String, Duration),
-    /// The worktree survey, by request generation.
-    Worktrees(u64, Vec<Repo>),
+    /// The worktree survey and disk usage, by request generation.
+    Worktrees(u64, Vec<Repo>, disk::Totals),
     /// The port map, by request generation.
     Ports(u64, Vec<PortRow>),
     /// A resource sample, by request generation.
@@ -197,7 +200,9 @@ pub(super) fn hints(p: &Panel) -> Vec<(&'static str, String)> {
                 out.push(h("S", "start it"));
                 out.push(h("j/k", "move"));
             }
-            out.push(h("r", "re-read"));
+            if w.repos.is_some() {
+                out.push(h("r", "refresh"));
+            }
             out.push(h("esc", "close"));
             out
         }
@@ -263,28 +268,34 @@ impl App {
         });
     }
 
-    /// `B`: every worktree of each repo with a stack. git runs a few times per worktree,
-    /// so this is gathered on a thread when opened.
+    /// `B`: survey and measure worktrees on demand, off the dashboard refresh thread.
     pub(super) fn open_worktrees(&mut self) {
         let request = next_generation();
-        let (tx, stacks) = (self.tx.clone(), self.all_stacks.clone());
-        thread::spawn(move || {
-            let repos = if cfg!(test) {
-                Vec::new()
-            } else {
-                worktrees::survey(&stacks)
-            };
-            let _ = tx.send(Msg::Panel(PanelMsg::Worktrees(request, repos)));
-        });
         // Start on the selected stack's worktree once it arrives.
         self.panel = Some(Panel::Worktrees(Worktrees {
             repos: None,
+            disk: disk::Totals::new(),
             sel: 0,
             request,
         }));
+        if self.demo {
+            let (repos, disk) = crate::demo::worktrees(&self.all_stacks);
+            self.worktrees_arrived(request, repos, disk);
+        } else if !cfg!(test) {
+            let (tx, stacks) = (self.tx.clone(), self.all_stacks.clone());
+            thread::spawn(move || {
+                let repos = worktrees::survey(&stacks);
+                let paths = repos
+                    .iter()
+                    .flat_map(|r| &r.worktrees)
+                    .map(|w| w.path.clone());
+                let disk = disk::measure(paths);
+                let _ = tx.send(Msg::Panel(PanelMsg::Worktrees(request, repos, disk)));
+            });
+        }
     }
 
-    fn worktrees_arrived(&mut self, request: u64, mut repos: Vec<Repo>) {
+    fn worktrees_arrived(&mut self, request: u64, mut repos: Vec<Repo>, disk: disk::Totals) {
         {
             let sel_key = self.sel_key.clone();
             if let Some(Panel::Worktrees(w)) = &mut self.panel
@@ -292,6 +303,7 @@ impl App {
             {
                 worktrees::attach_stacks(&mut repos, &self.all_stacks);
                 w.repos = Some(repos);
+                w.disk = disk;
                 w.sel = w
                     .rows()
                     .iter()
@@ -307,7 +319,9 @@ impl App {
             _ => None,
         };
         match msg {
-            PanelMsg::Worktrees(request, repos) => self.worktrees_arrived(request, repos),
+            PanelMsg::Worktrees(request, repos, disk) => {
+                self.worktrees_arrived(request, repos, disk)
+            }
             PanelMsg::Usage(request, stacks) => {
                 if let Some(Panel::Usage(u)) = &mut self.panel
                     && u.request == request
@@ -428,7 +442,7 @@ impl App {
                     return None;
                 };
                 self.jump_to_stack(&key_);
-                if key.code == KeyCode::Char('S') {
+                if key.code == KeyCode::Char('S') && !self.demo {
                     self.start();
                 }
                 return None;
@@ -806,7 +820,8 @@ impl App {
         let width = inner.width as usize;
         let Some(repos) = &w.repos else {
             f.render_widget(
-                Paragraph::new("Asking git about each worktree ...").style(th.muted()),
+                Paragraph::new("Asking git about each worktree and measuring disk use ...")
+                    .style(th.muted()),
                 inner,
             );
             return;
@@ -819,28 +834,35 @@ impl App {
             return;
         }
         let now = worktrees::now();
-        let all: Vec<&worktrees::Worktree> = repos.iter().flat_map(|r| &r.worktrees).collect();
-        let name = |p: &Path| {
-            p.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
+        fn name(p: &Path) -> std::borrow::Cow<'_, str> {
+            p.file_name().unwrap_or_default().to_string_lossy()
+        }
+        // Leave room for the disk column and a failing stack's state at 80 columns.
+        let names = width.saturating_sub(53).max(14);
+        let (max_name, max_branch) =
+            repos
+                .iter()
+                .flat_map(|r| &r.worktrees)
+                .fold((8, 6), |(nw, bw), w| {
+                    (
+                        nw.max(name(&w.path).width()),
+                        bw.max(w.branch.as_deref().unwrap_or("-").width()),
+                    )
+                });
+        let nw = max_name.clamp(8, (names - max_branch.min(names / 2)).clamp(8, 28));
+        let bw = max_branch.clamp(6, (names - nw).clamp(6, 28));
+        let fit = |text: &str, columns| {
+            let mut text = truncate(text, columns);
+            text.extend(std::iter::repeat_n(
+                ' ',
+                columns.saturating_sub(text.width()),
+            ));
+            text
         };
-        let nw = all
-            .iter()
-            .map(|w| name(&w.path).len())
-            .max()
-            .unwrap_or(0)
-            .clamp(8, 28);
-        let bw = all
-            .iter()
-            .map(|w| w.branch.as_deref().unwrap_or("-").len())
-            .max()
-            .unwrap_or(0)
-            .clamp(6, 28);
         let mut lines: Vec<Line> = vec![Line::styled(
             format!(
-                "   {:<nw$}  {:<bw$}  {:>8}  {:>4}  flags · stacks",
-                "worktree", "branch", "vs base", "last commit"
+                "   {:<nw$}  {:<bw$}  {:>8}  {:>6}  {:>10}  state · stacks",
+                "worktree", "branch", "vs base", "commit", "disk"
             ),
             th.muted(),
         )];
@@ -865,7 +887,10 @@ impl App {
                     sel_line = lines.len();
                 }
                 row += 1;
-                let (glyph, colour) = if wt.stacks.iter().any(|s| s.live) {
+                let failing = wt.stacks.iter().find(|s| s.failing);
+                let (glyph, colour) = if failing.is_some() {
+                    ("✕", th.error)
+                } else if wt.stacks.iter().any(|s| s.live) {
                     ("●", th.success)
                 } else if wt.stacks.is_empty() {
                     (" ", th.muted)
@@ -873,21 +898,16 @@ impl App {
                     ("○", th.muted)
                 };
                 let head = format!(
-                    " {:<nw$}  {:<bw$}  {:>8}  {:>11}  ",
-                    truncate(&name(&wt.path), nw),
-                    truncate(wt.branch.as_deref().unwrap_or("-"), bw),
+                    " {}  {}  {:>8}  {:>6}  {:>10}  ",
+                    fit(&name(&wt.path), nw),
+                    fit(wt.branch.as_deref().unwrap_or("-"), bw),
                     wt.vs_base(),
                     wt.last_commit
-                        .map(|t| format!("{} ago", worktrees::age(now - t)))
+                        .map(|t| worktrees::age(now - t))
                         .unwrap_or("-".into()),
+                    disk::human(w.disk.get(&wt.path).copied().flatten()),
                 );
-                let flags = wt.flags(now).join(" ");
-                let stacks: Vec<String> = wt
-                    .stacks
-                    .iter()
-                    .map(|s| format!("{} {}", s.id, s.state))
-                    .collect();
-                let rest = width.saturating_sub(head.chars().count() + 2);
+                let mut rest = width.saturating_sub(head.width() + 2);
                 let mut spans = vec![
                     Span::styled(if sel { "▸" } else { " " }, th.bold(th.focus)),
                     Span::styled(glyph, th.fg(colour)),
@@ -900,17 +920,36 @@ impl App {
                         },
                     ),
                 ];
-                if !flags.is_empty() {
-                    spans.push(Span::styled(
-                        truncate(&format!("{flags}  "), rest),
-                        th.fg(th.attention),
-                    ));
+                // Keep the first failure readable before flags or long stack IDs.
+                if rest > 0
+                    && let Some(stack) = failing
+                {
+                    let state = truncate(&format!("{}  ", stack.state), rest);
+                    rest = rest.saturating_sub(state.width());
+                    spans.push(Span::styled(state, th.fg(th.error)));
                 }
-                let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
-                spans.push(Span::styled(
-                    truncate(&stacks.join(", "), width.saturating_sub(used)),
-                    th.muted(),
-                ));
+                if rest > 0 {
+                    let flags = wt.flags(now).join(" ");
+                    if !flags.is_empty() {
+                        let flags = truncate(&format!("{flags}  "), rest);
+                        rest = rest.saturating_sub(flags.width());
+                        spans.push(Span::styled(flags, th.fg(th.attention)));
+                    }
+                }
+                if rest > 0 {
+                    let mut stacks = String::new();
+                    for stack in &wt.stacks {
+                        if !stacks.is_empty() {
+                            stacks.push_str(", ");
+                        }
+                        stacks.push_str(&stack.id);
+                        if !failing.is_some_and(|s| std::ptr::eq(s, stack)) {
+                            stacks.push(' ');
+                            stacks.push_str(&stack.state);
+                        }
+                    }
+                    spans.push(Span::styled(truncate(&stacks, rest), th.muted()));
+                }
                 lines.push(Line::from(spans));
             }
         }

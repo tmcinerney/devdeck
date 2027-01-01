@@ -84,7 +84,8 @@ no manager answering).
 |---|---|
 | `devdeck` / `devdeck ui` | The dashboard |
 | `devdeck demo` | The dashboard over made-up stacks, to try it without devenv; keys that would act on a stack only say what they would do |
-| `devdeck ls [-a]` | Stacks and their state; `-a` (`--available`) adds every stopped stack that can be started |
+| `devdeck ls [-a]` | Stacks and their state; `-a` (`--all`, also `--available`) adds startable stopped stacks and shows disk use in text output |
+| `devdeck du` | Disk use of running and stopped stacks, one row per worktree, largest first |
 | `devdeck ports [-a]` | Ports of every running stack's processes, with clashes; exits 1 if there is one |
 | `devdeck worktrees` | Every worktree of each repo with a stack: branch against main, last commit, merged/idle/changes/in-use flags, stacks |
 | `devdeck tasks [-a]` | Tasks a stack declares, running or not (cached until its devenv files change) |
@@ -103,6 +104,20 @@ no manager answering).
 | `devdeck events [--json]` | Stream phase changes (`server starting -> ready`) from every running stack |
 | `devdeck completions bash\|zsh\|fish` | Print a completion script (the Nix package installs all three) |
 | `devdeck config [--init\|--path\|--check [FILE]] [--json]` | Settings in effect and where each came from; `--check` exits 1 on a bad file |
+
+`devdeck du --json` lists `path`, `stacks`, and `disk_bytes` per worktree (or stack
+folder outside Git). `devdeck ls --all --json` does not measure disk use. Add `--disk`
+to opt in: `devdeck ls --all --json --disk` repeats the same `disk_bytes` on each stack
+row in that worktree; don't sum those rows. A missing or unreadable worktree has no
+total (`null` in JSON), and unreadable entries within a worktree are skipped.
+
+Disk use is allocated space in `.devenv` (including local database state), `.direnv`,
+`node_modules`, `.venv`, `target`, `pgdata` and `postgres-data` directories within the
+worktree. Nested checkouts are separate and hard links count once per worktree.
+The scan stays on the worktree's filesystem and skips symlinks and other devices
+mounted beneath it. Source files outside those directories, external state and
+the Nix store are not counted. This isn't a forecast of space you'll free: other
+checkouts or filesystem snapshots may share the same data.
 
 Every flag has a long name; the short ones are `-a` `--all`, `-s` `--stack`, `-n`
 `--tail`, `-f` `--follow`, `-g` `--grep`, `-i` `--ignore-case`, `-v` `--invert`, `-C`
@@ -207,7 +222,7 @@ Vim motions and arrow keys both work, and so does the mouse.
 | `W` | Wait until every process in the stack settles, then summarise (`3 ready, 1 gave_up`) |
 | `t` | Show or hide stopped stacks (folders devenv is allowed in, other worktrees of the same repos), so `S` can start one. With nothing running they are always shown |
 | `b` | The stack's tasks (`devenv tasks list`, cached until its devenv files change): `enter` picks one and `enter` again runs it and shows its output, `x` stops it (devdeck also stops a task still running when it quits), `r` re-reads, `a` adds devenv's own |
-| `B` | Every worktree of each repo with a stack, grouped by repo: branch against main (`+3 −12`), last commit, flags (`merged`, `idle 21d`, `changes`, `in use` when a process works there) and stacks. `enter` goes to its stack, `S` starts it |
+| `B` | Every worktree of each repo with a stack, grouped by repo: branch against main (`+3 −12`), last commit, disk use, flags (`merged`, `idle 21d`, `changes`, `in use`) and stacks. `r` refreshes the view, including disk use; `enter` goes to its stack, `S` starts it |
 | `P` | Every port of every running stack, sorted by port: clashes (two processes on one port) and stopped processes whose port is taken. `enter` goes to the process, `o` opens it |
 | `U` | CPU and memory of every running process and stack, refreshed every 2 s. A process counts every process it started |
 | `a` | Open `devenv processes attach` for that stack; Ctrl-C there detaches and returns to the dashboard, leaving the processes running |

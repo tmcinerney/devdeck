@@ -164,6 +164,34 @@ fn demo_dashboard_fits_80x24() {
 }
 
 #[test]
+fn demo_worktrees_show_disk_at_wide_and_80_columns() {
+    let mut app = demo();
+    app.demo = true;
+    let before = frame(&app, W, H);
+    keys(&mut app, "B");
+    insta::assert_snapshot!("demo_worktrees_wide", frame(&app, W, H));
+    keys(&mut app, "\x1b");
+    assert_eq!(frame(&app, W, H), before);
+    keys(&mut app, "mB");
+    assert!(!app.mouse);
+    app.status = None; // The transient mouse hint has cleared.
+    let narrow = frame(&app, 80, 24);
+    let failing = narrow
+        .lines()
+        .find(|l| l.contains("2/3 failing"))
+        .expect(&narrow);
+    assert!(
+        failing.contains("✕ shop-check…") && failing.contains("2.3 GiB"),
+        "{failing}"
+    );
+    assert!(
+        narrow.contains("r refresh") && narrow.contains("esc close"),
+        "{narrow}"
+    );
+    insta::assert_snapshot!("demo_worktrees_80x24", narrow);
+}
+
+#[test]
 fn optional_processes_never_started_and_stopped() {
     // Required processes are ready; one optional process never started and one was
     // stopped. Neither counts against the stack, which reads 2/2 and ready.

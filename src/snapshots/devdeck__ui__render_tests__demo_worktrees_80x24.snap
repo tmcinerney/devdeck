@@ -1,0 +1,28 @@
+---
+source: src/ui_render_tests.rs
+expression: narrow
+---
+ devdeck   5 stacks · 13 ready · 1 failing                   dev@laptop  ? help
+ ●services  ● shop 3/3  ✕shop-checkout ●shop-search ●billing ○docs
+┌ ┌ Worktrees ───────────────────────────────────────────────────────────────┐─┐
+│ │   worktree     branch       vs base  commit        disk  state · stacks  │ │
+│▸│                                                                          │ │
+│ │billing  /home/dev/src/billing  · compared with origin/main               │ │
+│ │ ● billing      main               =       -   181.0 MiB  billing 2/2     │ │
+└─│                                                                          │─┘
+┌ │docs  /home/dev/src/docs  · compared with origin/main                     │─┐
+│I│ ○ docs         main               =       -    96.0 MiB  docs stopped    │ │
+│I│                                                                          │ │
+│I│shared  /home/dev/src/shared  · compared with origin/main                 │ │
+│I│ ● shared       main               =       -   550.0 MiB  services 3/3    │ │
+│I│                                                                          │ │
+│I│shop  /home/dev/src/shop  · compared with origin/main                     │ │
+│W│▸● shop         main               =       -     1.2 GiB  shop/api 3/3    │ │
+│I│ ✕ shop-check…  feat/one-…    +3 −12       -     2.3 GiB  2/3 failing  sh…│ │
+│I│ ● shop-search  fix/searc…     +2 −5       -   841.0 MiB  shop-search/api…│ │
+│I│                                                                          │ │
+│ │                                                                          │ │
+│ │                                                                          │ │
+│ └──────────────────────────────────────────────────────────────────────────┘ │
+└──────────────────────────────────────────────────────────────────────────────┘
+ enter go to its stack  S start it  j/k move  r refresh  esc close

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use crate::discovery::Stack;
 use crate::protocol::{LogStream, Phase, PortBinding, ProcessInfo};
+use crate::worktrees::{Repo, Worktree};
 
 fn proc(name: &str, phase: Phase, restarts: usize, ports: &[(&str, u16)]) -> ProcessInfo {
     ProcessInfo {
@@ -111,6 +112,40 @@ pub fn stacks() -> Vec<Stack> {
         ),
         docs,
     ]
+}
+
+pub(crate) fn worktrees(stacks: &[Stack]) -> (Vec<Repo>, crate::disk::Totals) {
+    let mut repos = std::collections::BTreeMap::new();
+    let mut disk = crate::disk::Totals::new();
+    for s in stacks {
+        let Some(path) = &s.worktree else { continue };
+        let (repo, ahead, behind, mib) = match path.file_name().and_then(|n| n.to_str()) {
+            Some("shop-checkout") => ("shop", 3, 12, 2380),
+            Some("shop-search") => ("shop", 2, 5, 841),
+            Some("shop") => ("shop", 0, 0, 1200),
+            Some("shared") => ("shared", 0, 0, 550),
+            Some("billing") => ("billing", 0, 0, 181),
+            _ => ("docs", 0, 0, 96),
+        };
+        repos
+            .entry(repo)
+            .or_insert_with(|| Repo {
+                name: repo.into(),
+                main: PathBuf::from("/home/dev/src").join(repo),
+                base: Some("origin/main".into()),
+                worktrees: Vec::new(),
+            })
+            .worktrees
+            .push(Worktree {
+                path: path.clone(),
+                branch: s.branch.clone(),
+                ahead: Some(ahead),
+                behind: Some(behind),
+                ..Worktree::default()
+            });
+        disk.insert(path.clone(), Some(mib * 1024 * 1024));
+    }
+    (repos.into_values().collect(), disk)
 }
 
 /// Log lines per (worktree name, process): what a busy morning looks like.

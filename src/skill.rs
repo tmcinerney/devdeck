@@ -57,6 +57,11 @@ long flag names shown below in commands you write.
 7. **Find worktrees.** `devdeck worktrees --json` lists every worktree of each repo with
    a stack: branch, commits ahead of and behind the main branch, last commit, whether
    it is merged, idle, has uncommitted changes or is in use by a process, and its stacks.
+   `devdeck du --json` ranks worktrees with running or stopped stacks by `disk_bytes`
+   in local state and dependency/build directories. `devdeck ls --all` and the dashboard's
+   `B` view show the same total; press `r` to refresh the Worktrees view, including disk use.
+   For stack rows in JSON, use `devdeck ls --all --json --disk`; without `--disk` JSON skips
+   the disk scan. Symlinks and other filesystems mounted under the worktree aren't counted.
 8. **Connect or watch.** `devdeck port PROCESS` prints its port; `devdeck events --json`
    streams phase changes until interrupted; `devdeck watch --json` prints only problems
    (a process that gave up or is crash-looping).
