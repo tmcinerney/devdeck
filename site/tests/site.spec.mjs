@@ -1,4 +1,5 @@
 // What every size of the site must do. See "Site changes: definition of done" in CLAUDE.md.
+import { fileURLToPath } from 'node:url';
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
@@ -122,8 +123,13 @@ for (const colorScheme of ['light', 'dark']) {
 }
 
 test('links go somewhere', async ({ page, request }, info) => {
-  test.skip(!info.project.name.endsWith('desktop-1280'), 'once per engine is enough');
   await open(page);
+  const release = page.locator('#changes h3').getByRole('link');
+  await expect(release).toBeVisible();
+  await expect(release).toHaveAttribute('href', `https://github.com/tmcinerney/devdeck/releases/tag/v${await release.textContent()}`);
+
+  // The release link is checked at every size; check the other links once per engine.
+  if (!info.project.name.endsWith('desktop-1280')) return;
   const hrefs = await page.locator('a[href]').evaluateAll((as) => as.map((a) => a.getAttribute('href')));
   for (const href of new Set(hrefs)) {
     if (href === '#') continue; // top of the page
@@ -142,10 +148,11 @@ test('links go somewhere', async ({ page, request }, info) => {
 });
 
 // Pixel snapshots run where SITE_VISUAL=1 (CI, on Linux, where they were recorded).
-// The version and the release notes are masked so a release alone doesn't change them.
+// Mask release text and keep the masked list one line tall in the screenshot only.
 test('looks the same as the reviewed snapshot', async ({ page }) => {
   test.skip(!process.env.SITE_VISUAL, 'set SITE_VISUAL=1 to compare pixels');
   await open(page);
   const mask = [page.locator('.req'), page.locator('footer'), page.locator('#changes ul, #changes h3')];
-  await expect(page).toHaveScreenshot('page.png', { fullPage: true, mask });
+  const stylePath = fileURLToPath(new URL('snapshot.css', import.meta.url));
+  await expect(page).toHaveScreenshot('page.png', { fullPage: true, mask, stylePath });
 });
