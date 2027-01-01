@@ -45,8 +45,8 @@ else
       runHook postInstall
     '';
 
-    # Completions come from running the binary, so on Linux it is patched first (stdenv's
-    # C toolchain supplies the dynamic linker autoPatchelf points it at).
+    # Generate scripts from this exact release. Run the binary only after patching it
+    # on Linux (stdenv's C toolchain supplies the dynamic linker).
     postInstall =
       lib.optionalString stdenv.hostPlatform.isLinux ''
         autoPatchelf "$out"

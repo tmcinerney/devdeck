@@ -47,17 +47,25 @@ jobs:
           components: clippy, rustfmt
       - if: steps.scope.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # The end-to-end tests drive devdeck in tmux; they skip themselves without it.
-      - name: Install tmux
+      # Dashboard and shell completion tests use a real terminal.
+      - name: Install test shells and tmux
         if: steps.scope.outputs.rust == 'true'
         run: |
-          if [ "$RUNNER_OS" = macOS ]; then brew install tmux; else sudo apt-get update -q && sudo apt-get install -y tmux; fi
+          if [ "$RUNNER_OS" = macOS ]; then
+            brew install tmux fish
+          else
+            sudo apt-get update -q && sudo apt-get install -y tmux zsh fish
+          fi
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
       - if: steps.scope.outputs.rust == 'true'
         run: cargo fmt --check
       - if: steps.scope.outputs.rust == 'true'
         run: cargo clippy --all-targets -- -D warnings
       - if: steps.scope.outputs.rust == 'true'
         run: cargo test
+        env:
+          DEVDECK_TEST_SHELLS: "1"
 
   nix:
     strategy:

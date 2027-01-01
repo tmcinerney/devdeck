@@ -1,4 +1,4 @@
 { pkgs, ... }: {
-  # tmux runs the end-to-end tests (cargo test --test e2e) in a real terminal.
-  packages = with pkgs; [ cargo rustc clippy rustfmt tmux ];
+  # tmux drives both dashboard and shell completion tests in a real terminal.
+  packages = with pkgs; [ cargo rustc clippy rustfmt tmux bashInteractive zsh fish ];
 }
