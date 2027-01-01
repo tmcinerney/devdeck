@@ -1,5 +1,5 @@
 {
-  "version": "0.6.2",
+  "version": "0.7.0",
   "targets": {
     "aarch64-darwin": "universal-apple-darwin",
     "x86_64-darwin": "universal-apple-darwin",
@@ -7,9 +7,9 @@
     "aarch64-linux": "aarch64-unknown-linux-gnu"
   },
   "hashes": {
-    "aarch64-darwin": "sha256-NUiF+fL2ZXWRGTG9YsASLOe9lEfWvP9NbPwN2F/+oh8=",
-    "x86_64-darwin": "sha256-NUiF+fL2ZXWRGTG9YsASLOe9lEfWvP9NbPwN2F/+oh8=",
-    "x86_64-linux": "sha256-g3jeHCVEDAg8iwZQQUiZdCfYp+Nx9aNSQa/rsMNjs+c=",
-    "aarch64-linux": "sha256-wQ7y9FAg+jqOxVM0uYOmgQDIrOu6zmh1N1j3bJSKotQ="
+    "aarch64-darwin": "sha256-rRrgWcp+gDJv95oLppAuk9fXb2mCgoQVr3yTZSdSoGM=",
+    "x86_64-darwin": "sha256-rRrgWcp+gDJv95oLppAuk9fXb2mCgoQVr3yTZSdSoGM=",
+    "x86_64-linux": "sha256-ieRvugJPymaAW621m8OzpLeMh3fNS5xw4DdZweRczD0=",
+    "aarch64-linux": "sha256-rSmHUtDCLR04HrOj9E3xydQLUn/s8jJn7tzYfLTvLOw="
   }
 }
