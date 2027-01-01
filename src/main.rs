@@ -174,6 +174,7 @@ fn run() -> Result<()> {
             notify,
             json,
         } => alerts::watch(stack.stack.as_deref(), notify, json),
+        Cmd::Stream { .. } => devdeck::stream::run(),
         Cmd::Events { stack, json } => cli::events(stack.stack.as_deref(), json),
         Cmd::Completions { shell } => Ok(completion::generate(shell)?),
         Cmd::Config { init: true, .. } => config::init(),

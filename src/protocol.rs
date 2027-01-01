@@ -6,10 +6,11 @@
 //! Keep the parsed surface small (name, phase, restart_count, ports) and tolerate
 //! unknown phases and fields so a devenv upgrade degrades instead of breaking.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Take, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -231,6 +232,140 @@ pub fn list(socket: &Path) -> Result<Vec<ProcessInfo>> {
         Duration::from_millis(1500),
     )?;
     parse_list(&line)
+}
+
+/// Probe all discovered managers against a single deadline, with one bounded reply
+/// per socket and no threads. Results match the input order; `None` means no reply
+/// by the deadline. A partial or silent reply cannot leave work behind on the next pass.
+pub(crate) fn list_many(
+    sockets: impl Iterator<Item = PathBuf>,
+    timeout: Duration,
+) -> Vec<Option<Result<Vec<ProcessInfo>>>> {
+    let deadline = Instant::now() + timeout;
+    let mut replies = Vec::new();
+    let mut probes = Vec::new();
+    let mut fds = Vec::new();
+    for path in sockets {
+        match ListProbe::connect(&path).with_context(|| format!("connect {}", path.display())) {
+            Ok(probe) => {
+                fds.push(libc::pollfd {
+                    fd: probe.reader.get_ref().get_ref().as_raw_fd(),
+                    events: libc::POLLOUT,
+                    revents: 0,
+                });
+                probes.push((replies.len(), probe));
+                replies.push(None);
+            }
+            Err(e) => replies.push(Some(Err(e))),
+        }
+    }
+    while !probes.is_empty() && Instant::now() < deadline {
+        match crate::poll::until(&mut fds, deadline) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) => {
+                for (index, _) in probes {
+                    replies[index] = Some(Err(io::Error::from_raw_os_error(
+                        e.raw_os_error().unwrap_or(libc::EIO),
+                    )
+                    .into()));
+                }
+                break;
+            }
+        }
+        let mut i = 0;
+        while i < probes.len() {
+            let fd = &mut fds[i];
+            let (index, probe) = &mut probes[i];
+            if fd.revents == 0 {
+                i += 1;
+                continue;
+            }
+            replies[*index] = match probe.advance(fd) {
+                Ok(None) => {
+                    i += 1;
+                    continue;
+                }
+                Ok(Some(processes)) => Some(Ok(processes)),
+                Err(e) => Some(Err(e)),
+            };
+            fds.swap_remove(i);
+            probes.swap_remove(i);
+        }
+    }
+    replies
+}
+
+struct ListProbe {
+    reader: BufReader<Take<UnixStream>>,
+    sent: usize,
+    line: Vec<u8>,
+}
+
+impl ListProbe {
+    fn connect(path: &Path) -> io::Result<Self> {
+        use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketType};
+        let addr = SocketAddrUnix::new(path)?;
+        #[cfg(target_os = "linux")]
+        let fd = net::socket_with(
+            AddressFamily::UNIX,
+            SocketType::STREAM,
+            net::SocketFlags::NONBLOCK | net::SocketFlags::CLOEXEC,
+            None,
+        )?;
+        #[cfg(not(target_os = "linux"))]
+        let fd = net::socket(AddressFamily::UNIX, SocketType::STREAM, None)?;
+        let stream = UnixStream::from(fd);
+        #[cfg(not(target_os = "linux"))]
+        {
+            rustix::io::fcntl_setfd(&stream, rustix::io::FdFlags::CLOEXEC)?;
+            stream.set_nonblocking(true)?;
+        }
+        match net::connect(&stream, &addr) {
+            Ok(()) | Err(rustix::io::Errno::INPROGRESS) => {}
+            Err(e) => return Err(e.into()),
+        }
+        Ok(Self {
+            reader: BufReader::new(stream.take(MAX_REPLY)),
+            sent: 0,
+            line: Vec::new(),
+        })
+    }
+
+    fn advance(&mut self, fd: &mut libc::pollfd) -> Result<Option<Vec<ProcessInfo>>> {
+        const REQUEST: &[u8] = b"{\"command\":\"list\"}\n";
+        if self.sent < REQUEST.len() {
+            let stream = self.reader.get_mut().get_mut();
+            if let Some(e) = stream.take_error()? {
+                return Err(e.into());
+            }
+            match stream.write(&REQUEST[self.sent..]) {
+                Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero).into()),
+                Ok(n) => self.sent += n,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                    ) => {}
+                Err(e) => return Err(e.into()),
+            }
+            if self.sent == REQUEST.len() {
+                fd.events = libc::POLLIN;
+            }
+            return Ok(None);
+        }
+        match self.reader.read_until(b'\n', &mut self.line) {
+            Ok(_) => {
+                let line = std::str::from_utf8(&self.line).map_err(io::Error::other)?;
+                if line.trim().is_empty() {
+                    return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+                }
+                Ok(Some(parse_list(line)?))
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
 }
 
 /// The last `lines` lines of a process's stdout and stderr, as the manager keeps them.

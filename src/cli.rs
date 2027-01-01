@@ -143,29 +143,64 @@ fn state_label(s: &Stack) -> String {
     }
 }
 
-fn stack_json(s: &Stack) -> serde_json::Value {
-    serde_json::json!({
-        "id": s.id(),
-        "name": s.name(),
-        "state": state_label(s),
-        "root": s.root,
-        "worktree": s.worktree,
-        "branch": s.branch,
-        "pinned": s.pinned,
-        "live": s.live,
-        "unresponsive": s.unresponsive,
-        "orphan": s.orphan,
-        "dormant": s.dormant,
-        "profile": s.profile,
-        "pid": s.pid,
-        "runtime": s.runtime,
-        "error": s.error,
-        "processes": s.processes,
-        "owner": s.owner,
-        "group": crate::groups::group_of(s),
-        "from": s.binding.as_ref().and_then(|b| b.from.clone()),
-        "profiles": s.binding.as_ref().map(|b| b.profiles.clone()).unwrap_or_default(),
-    })
+/// The stack row shared by `ls --json` and the lifecycle feed.
+#[derive(PartialEq, Eq, serde::Serialize)]
+pub(crate) struct StackRow {
+    branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    disk_bytes: Option<Option<u64>>,
+    dormant: bool,
+    error: Option<String>,
+    from: Option<String>,
+    group: Option<String>,
+    id: String,
+    live: bool,
+    name: String,
+    orphan: bool,
+    owner: Option<String>,
+    pid: Option<i32>,
+    pinned: bool,
+    pub(crate) processes: Vec<protocol::ProcessInfo>,
+    profile: Option<String>,
+    profiles: Vec<String>,
+    root: PathBuf,
+    runtime: Option<PathBuf>,
+    state: String,
+    unresponsive: bool,
+    worktree: Option<PathBuf>,
+}
+
+impl From<Stack> for StackRow {
+    fn from(s: Stack) -> Self {
+        let id = s.id();
+        let name = s.name();
+        let state = state_label(&s);
+        let group = crate::groups::group_of(&s);
+        let (from, profiles) = s.binding.map(|b| (b.from, b.profiles)).unwrap_or_default();
+        Self {
+            branch: s.branch,
+            disk_bytes: None,
+            dormant: s.dormant,
+            error: s.error,
+            from,
+            group,
+            id,
+            live: s.live,
+            name,
+            orphan: s.orphan,
+            owner: s.owner,
+            pid: s.pid,
+            pinned: s.pinned,
+            processes: s.processes,
+            profile: s.profile,
+            profiles,
+            root: s.root,
+            runtime: s.runtime,
+            state,
+            unresponsive: s.unresponsive,
+            worktree: s.worktree,
+        }
+    }
 }
 
 /// `devdeck ls`: one line per stack.
@@ -190,12 +225,11 @@ pub fn ls(all: bool, group: Option<&str>, json: bool, disk: bool) -> Result<()> 
     let bytes = |s: &Stack| totals.as_ref()?.get(disk::root(s)?).copied().flatten();
     if json {
         let out: Vec<_> = stacks
-            .iter()
+            .into_iter()
             .map(|s| {
-                let mut row = stack_json(s);
-                if totals.is_some() {
-                    row["disk_bytes"] = serde_json::json!(bytes(s));
-                }
+                let disk_bytes = totals.as_ref().map(|_| bytes(&s));
+                let mut row = StackRow::from(s);
+                row.disk_bytes = disk_bytes;
                 row
             })
             .collect();

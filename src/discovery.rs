@@ -316,10 +316,7 @@ fn discover_with(
 ) -> Vec<Stack> {
     let mut by_key: BTreeMap<PathBuf, Stack> = BTreeMap::new();
 
-    // Identify live managers synchronously (cheap), then ask their sockets in parallel
-    // so one hung manager can't delay the rest.
-    let (tx, rx) = mpsc::channel();
-    let mut asked = 0;
+    // Identify live managers synchronously (cheap), then ask their sockets concurrently.
     for base in bases {
         for entry in fs::read_dir(base).into_iter().flatten().flatten() {
             if !entry.file_name().to_string_lossy().starts_with("devenv-") {
@@ -332,48 +329,28 @@ fn discover_with(
             let Some(stack) = identify(&runtime) else {
                 continue;
             };
-            if probe_deadline.is_some() {
-                let socket = stack.socket().expect("identified stacks have a runtime");
-                let tx = tx.clone();
-                let key = runtime.clone();
-                thread::spawn(move || {
-                    let _ = tx.send((key, protocol::list(&socket)));
-                });
-                asked += 1;
-            }
             by_key.insert(runtime, stack);
         }
     }
-    drop(tx);
-    let until = Instant::now() + probe_deadline.unwrap_or_default();
-    for _ in 0..asked {
-        let Some(left) = until.checked_duration_since(Instant::now()) else {
-            break;
-        };
-        let Ok((key, result)) = rx.recv_timeout(left) else {
-            break;
-        };
-        let Some(stack) = by_key.get_mut(&key) else {
-            continue;
-        };
-        stack.unresponsive = false;
-        match result {
-            Ok(p) => stack.processes = p,
-            Err(e) => {
-                stack.unresponsive = true;
-                stack.error = Some(socket_error(&e));
+    if let Some(timeout) = probe_deadline {
+        let sockets = by_key
+            .values()
+            .map(|s| s.socket().expect("identified stacks have a socket"));
+        let replies = protocol::list_many(sockets, timeout);
+        for (stack, reply) in by_key.values_mut().zip(replies) {
+            match reply {
+                Some(Ok(processes)) => {
+                    stack.unresponsive = false;
+                    stack.processes = processes;
+                }
+                Some(Err(e)) => stack.error = Some(socket_error(&e)),
+                None => {
+                    stack.error = Some(format!(
+                        "manager is running but didn't answer within {}s",
+                        timeout.as_secs_f32()
+                    ));
+                }
             }
-        }
-    }
-    for stack in by_key.values_mut() {
-        if stack.unresponsive
-            && stack.error.is_none()
-            && let Some(deadline) = probe_deadline
-        {
-            stack.error = Some(format!(
-                "manager is running but didn't answer within {}s",
-                deadline.as_secs_f32()
-            ));
         }
     }
 
@@ -712,6 +689,7 @@ fn worktree_list(
     let Some(bytes) = bytes else { return Ok(None) };
     let text = String::from_utf8_lossy(&bytes).into_owned();
     if let Ok(mut cache) = CACHE.lock() {
+        cache.retain(|_, (at, _)| at.elapsed() < KEEP);
         cache.insert(repo, (Instant::now(), text.clone()));
     }
     Ok(Some(text))

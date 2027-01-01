@@ -114,6 +114,7 @@ no manager answering).
 | `devdeck port PROCESS [NAME]` | Print a process's port (`devdeck port server` → `5000`) |
 | `devdeck watch [--notify] [--json]` | Print (and with `--notify`, notify) whenever a process gives up or crash-loops (3 restarts in 2 minutes) |
 | `devdeck events [--json]` | Stream phase changes (`server starting -> ready`) from every running stack |
+| `devdeck stream --json` | Stream complete stack lifecycle and process health snapshots, including stopped stacks |
 | `devdeck completions bash\|zsh\|fish` | Print a completion script (the Nix package installs all three) |
 | `devdeck config [--init\|--path\|--check [FILE]] [--json]` | Settings in effect and where each came from; `--check` exits 1 on a bad file |
 
@@ -130,6 +131,21 @@ The scan stays on the worktree's filesystem and skips symlinks and other devices
 mounted beneath it. Source files outside those directories, external state and
 the Nix store are not counted. This isn't a forecast of space you'll free: other
 checkouts or filesystem snapshots may share the same data.
+
+**Stack feeds.** `devdeck stream --json` writes and flushes one UTF-8 JSON object per
+line. The first line is a complete snapshot, including when nothing is discovered:
+
+```json
+{"version":1,"type":"snapshot","stacks":[]}
+```
+
+`stacks` uses the rows from `devdeck ls --all --json`, including startable stopped
+stacks and managers that aren't answering. There is no disk scan. Replace your
+local list with each snapshot; a fresh connection doesn't need any history.
+The feed checks discovery about every two seconds between passes and stays quiet
+when nothing changes. Process health comes from manager phases, not log lines or
+HTTP probes. This is a state feed, not a history of transitions between polls.
+Ctrl-C or closing the output pipe ends the feed without changing any stack.
 
 Every flag has a long name; the short ones are `-a` `--all`, `-s` `--stack`, `-n`
 `--tail`, `-f` `--follow`, `-g` `--grep`, `-i` `--ignore-case`, `-v` `--invert`, `-C`

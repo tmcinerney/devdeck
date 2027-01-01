@@ -65,6 +65,8 @@ long flag names shown below in commands you write.
 8. **Connect or watch.** `devdeck port PROCESS` prints its port; `devdeck events --json`
    streams phase changes until interrupted; `devdeck watch --json` prints only problems
    (a process that gave up or is crash-looping).
+   For a read-only feed of all stack states, including stopped stacks, use
+   `devdeck stream --json`. It prints a complete snapshot at startup and on changes.
 
 ## Rules
 
@@ -122,10 +124,16 @@ fn usage(sub: &Command) -> String {
             format!("[{name}{dots}]")
         });
     }
-    if sub
-        .get_arguments()
-        .any(|a| !a.is_positional() && a.get_id() != "help")
-    {
+    let options = || {
+        sub.get_arguments()
+            .filter(|a| !a.is_positional() && !a.is_hide_set() && a.get_id() != "help")
+    };
+    for a in options().filter(|a| a.is_required_set()) {
+        if let Some(long) = a.get_long() {
+            parts.push(format!("--{long}"));
+        }
+    }
+    if options().any(|a| !a.is_required_set()) {
         parts.push("[OPTIONS]".into());
     }
     parts.join(" ")
