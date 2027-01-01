@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.0](https://github.com/tmcinerney/devdeck/compare/v0.6.2...v0.7.0) (2027-01-01)
+
+
+### Features
+
+* complete stack and process names on Tab ([#33](https://github.com/tmcinerney/devdeck/issues/33)) ([18d359d](https://github.com/tmcinerney/devdeck/commit/18d359db471468a1326580bcb3c9b0a36d4b401b))
+* show disk use per worktree ([#31](https://github.com/tmcinerney/devdeck/issues/31)) ([8f6b922](https://github.com/tmcinerney/devdeck/commit/8f6b922be5c78a68aa1b79b4c931e138eff7d609))
+
 ## [0.6.2](https://github.com/tmcinerney/devdeck/compare/v0.6.1...v0.6.2) (2026-12-20)
 
 
