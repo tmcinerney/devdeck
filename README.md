@@ -204,6 +204,7 @@ Vim motions and arrow keys both work, and so does the mouse.
 | `x` | Stop every other stack's running processes, keeping their managers up so `S` starts them again; pinned stacks keep running (asks first) |
 | `D` | `devenv processes down` for the stack; for a hung manager or one whose folder is gone, SIGTERM to the manager instead (asks first) |
 | `o` / `y` | Open / copy the process's URL (over SSH, `o` copies with OSC 52); in the logs pane `y` copies log lines instead |
+| `u` | [Service URLs](#service-urls) for the selected stack. `j`/`k` or click to select, `o` or click `open URL` to open, `Esc` to close |
 | `f` / `L` | Full-screen logs / stdout, stderr or both |
 | `A` | Logs of every process in the stack together, interleaved in arrival order with coloured names, like `docker compose logs` |
 | `T` | Show when devdeck received each line; lines from before it opened stay blank, since devenv keeps no times |
@@ -328,6 +329,36 @@ stacks or runs a task, so each group starts under its own credentials.
 | `available` | `DEVDECK_AVAILABLE` | `true` |
 | `http.enabled` | `DEVDECK_HTTP` | `true` |
 | `stuck_after_secs`, `open_ports`, `http.*`, `logs.*` | | as above |
+
+### Service URLs
+
+Put an optional `devdeck.targets.toml` in the stack's folder, beside `devenv.nix` (or in the
+folder bound with `devenv allow`). Each worktree and stack subfolder can have a different
+file; profiles in the same folder share it. This doesn't change what your stack or client
+connects to. It just shows the destinations you've documented.
+
+```toml
+[[targets]]
+label = "Backend"
+url = "http://localhost:8000/api"
+
+[[targets]]
+label = "Sign-in"
+url = "https://login.example.test/sign-in"
+```
+
+Select a stack and press `u` or click `u URLs`. The list works for stopped stacks too.
+Select a row with `j`/`k`, the arrows, or the mouse. Press `o` or click `open URL` to send
+that destination to your browser (over SSH, it copies with OSC 52 instead). Selecting a row
+doesn't open it. `Esc` closes the list and leaves the dashboard as it was.
+
+Only literal `http://` and `https://` URLs with a host are accepted. Usernames, passwords,
+query strings and fragments aren't allowed. Don't put secrets in labels or URL paths.
+devdeck reads only this file (a standalone regular file, at most 16 KiB) when you ask for
+the list. It doesn't follow file links, expand variables, run project code, probe these
+URLs or open them automatically. Invalid entries are skipped; a malformed file is reported
+without showing its contents. Check the destination before opening links from repositories
+you don't trust.
 
 ## Checks
 

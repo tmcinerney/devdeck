@@ -1,0 +1,28 @@
+---
+source: src/ui_render_tests.rs
+expression: scrub_path(&narrow)
+---
+ devdeck   1 stacks · 2 ready              filter: /warning  dev@laptop  ? help
+  ● app 2/2  ○other ○empty
+┌ app · main · <stack folder>
+│ PROCESS     PHASE            RESTARTS  PORTS                                 │
+│▸api         ● ready ≥0s      0         http :8000                            │
+│ worker      ● ready ≥0s      0         —                                     │
+│ docs        ○ not started    0         http :4000                            │
+│ storybook   ○ stopped ≥0s    0         http :6006                            │
+└─┌ Service URLs · app ──────────────────────────────────────────────────────┐─┘
+┌ │2 URLs · 1 invalid entry skipped                                          │l┐
+│[│  Backend                                                                 │ │
+│ │  http://localhost:8000/api                                               │ │
+│ │▸ Sign-in 長 い 名 前 長 い 名 前 長 い 名 前 長 い 名 前 長 い 名 前 長 い 名 前 長 い 名 前 長 い 名 … │ │
+│ │  https://login.example.test/sign-in                                      │ │
+│ └──────────────────────────────────────────────────────────────────────────┘ │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ o open URL  j/k select  esc close

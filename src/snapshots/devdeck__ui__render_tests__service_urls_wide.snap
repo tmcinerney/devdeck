@@ -1,0 +1,36 @@
+---
+source: src/ui_render_tests.rs
+expression: scrolled
+---
+ devdeck   5 stacks · 13 ready · 1 failing                                                           dev@laptop  ? help
+┌ Stacks ──────────────────────────┐┌ billing · main · /home/dev/src/billing ──────────────────────────────────────────┐
+│ ● services                    3/3││ PROCESS       PHASE            RESTARTS  PORTS                                   │
+│    main · pinned                 ││▸server        ● ready 4m       0         http :9000  200                         │
+│ ● shop                        3/3││ stripe-mock   ● ready 4m       0         http :12111  200                        │
+│    api · main                    │└──────────────────────────────────────────────────────────────────────────────────┘
+│ ✕ shop-checkout               2/3│┌ Logs · server · stdout+stderr · 0 lines · following ─────────────────────────────┐
+│    api · feat/one-page-checkout  ││No output yet. New lines appear here as they arrive.                              │
+│ ● shop-search                 3/3││                                                                                  │
+│    api · fix/search-ranking      ││                                                                                  │
+│▸● billing                     2/2││                                                                                  │
+│    main                          ││                                                                                  │
+│ ○ docs  ┌ Service URLs · billing ──────────────────────────────────────────────────────────────────────────┐         │
+│    main │2 URLs                                                                                            │         │
+│         │▸ Backend                                                                                         │         │
+│         │  http://localhost:9000/api                                                                       │         │
+│         │  Sign-in                                                                                         │         │
+│         │  https://login.example.test/sign-in                                                              │         │
+│         └──────────────────────────────────────────────────────────────────────────────────────────────────┘         │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+│                                  ││                                                                                  │
+└──────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────────┘
+ o open URL  j/k select  esc close

@@ -65,6 +65,11 @@ long flag names shown below in commands you write.
 8. **Connect or watch.** `devdeck port PROCESS` prints its port; `devdeck events --json`
    streams phase changes until interrupted; `devdeck watch --json` prints only problems
    (a process that gave up or is crash-looping).
+9. **Service URLs.** In the dashboard, select a stack and press `u` to read its optional
+   `devdeck.targets.toml` (`[[targets]]` entries with `label` and `url`). Use `j`/`k` or
+   click to select, `o` or click `open URL` to open (copies over SSH), and `Esc` to close.
+   The file is literal data: no commands, variable expansion, credentials, query
+   strings, fragments or probes. Don't put secrets in labels or paths.
 
 ## Rules
 

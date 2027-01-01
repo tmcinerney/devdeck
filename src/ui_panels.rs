@@ -1,5 +1,5 @@
-//! Overlays that sit over the dashboard: the task runner (`b`), the worktrees (`B`) and
-//! the port map (`P`) and resource use (`U`). Each keeps its own
+//! Overlays that sit over the dashboard: the task runner (`b`), worktrees (`B`),
+//! the port map (`P`), resource use (`U`) and service URLs (`u`). Each keeps its own
 //! state in `App::panel` and takes every key while open; Esc or q closes it and the
 //! dashboard is as it was.
 
@@ -20,6 +20,7 @@ pub(super) enum Panel {
     Worktrees(Worktrees),
     Ports(Ports),
     Usage(Usage),
+    ServiceUrls(service_urls_panel::Urls),
 }
 
 /// How often the usage overlay samples while open.
@@ -173,6 +174,7 @@ impl Tasks {
 pub(super) fn hints(p: &Panel) -> Vec<(&'static str, String)> {
     let h = |k: &'static str, v: &str| (k, v.to_string());
     match p {
+        Panel::ServiceUrls(urls) => urls.hints(),
         Panel::Usage(u) => {
             let mut out = Vec::new();
             if !u.rows().is_empty() {
@@ -380,6 +382,7 @@ impl App {
             Some(Panel::Worktrees(w)) => return self.worktrees_key(w, key),
             Some(Panel::Ports(p)) => return self.ports_key(p, key),
             Some(Panel::Usage(u)) => return self.usage_key(u, key),
+            Some(Panel::ServiceUrls(urls)) => return self.service_urls_key(urls, key),
             None => return None,
         };
         let n = t.shown().len();
@@ -693,6 +696,7 @@ impl App {
             Some(Panel::Worktrees(w)) => self.draw_worktrees(f, area, w),
             Some(Panel::Ports(p)) => self.draw_ports(f, area, p),
             Some(Panel::Usage(u)) => self.draw_usage(f, area, u),
+            Some(Panel::ServiceUrls(urls)) => self.draw_service_urls(f, area, urls),
             None => {}
         }
     }

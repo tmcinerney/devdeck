@@ -189,6 +189,7 @@ fn start_fixture(name: &str, args: &str, prepare: impl FnOnce(&Path, &Path)) -> 
         ("DEVDECK_HTTP", PathBuf::from("0")),
         ("DEVDECK_NOTIFY", PathBuf::from("0")),
         ("DEVDECK_AVAILABLE", PathBuf::from("0")),
+        ("DEVENV_HOME", root.join("devenv-home")),
         ("XDG_CACHE_HOME", root.join("cache")),
         ("VISUAL", editor.clone()),
         ("TERM", PathBuf::from("xterm-256color")),
@@ -201,7 +202,8 @@ fn start_fixture(name: &str, args: &str, prepare: impl FnOnce(&Path, &Path)) -> 
         // The wrapper shell is in the pane's foreground group, so it gets Ctrl-C too;
         // dash (Ubuntu's sh) exits on it, closing the pane. A trap keeps it waiting,
         // and handlers are reset on exec, so devdeck still starts with default SIGINT.
-        "trap : INT; env {} '{bin}' {args}; echo DEVDECK-EXIT=$?; sleep 60",
+        "trap : INT; env -u SSH_CONNECTION PATH='{}':\"$PATH\" {} '{bin}' {args}; echo DEVDECK-EXIT=$?; sleep 60",
+        root.display(),
         env.join(" ")
     );
     let t = Tmux {
@@ -217,6 +219,8 @@ fn start_fixture(name: &str, args: &str, prepare: impl FnOnce(&Path, &Path)) -> 
         "120",
         "-y",
         "32",
+        "-c",
+        t.dir.path().to_str().unwrap(),
         // E2E_SH picks the wrapper shell, e.g. /bin/dash to match Ubuntu locally.
         &std::env::var("E2E_SH").unwrap_or_else(|_| "sh".into()),
         "-c",
@@ -242,6 +246,119 @@ macro_rules! need_tmux {
             return;
         }
     };
+}
+
+#[test]
+fn service_urls_only_handoff_on_explicit_keyboard_or_mouse_open() {
+    need_tmux!();
+    let t = start_fixture("service-urls", "", |root, stack| {
+        std::fs::write(
+            stack.join("devdeck.targets.toml"),
+            "[[targets]]\nlabel = 'Backend'\nurl = 'http://localhost:8000/api'\n\
+             [[targets]]\nlabel = 'Sign-in'\nurl = 'https://login.example.test/sign-in'\n\
+             [[targets]]\nlabel = 'Invalid target'\nurl = 'file:///tmp/do-not-open'\n",
+        )
+        .unwrap();
+        let opener = root.join(if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        });
+        std::fs::write(
+            &opener,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$#\" \"$@\" >> '{}'\n",
+                root.join("opened").display()
+            ),
+        )
+        .unwrap();
+        make_executable(&opener);
+    });
+    let calls = t.dir.path().join("opened");
+    let expect_calls = |expected: &str| {
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            let got = std::fs::read_to_string(&calls).unwrap_or_default();
+            if got == expected {
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "opener calls: {got:?}, expected {expected:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let click = |text: &str| {
+        let screen = t.wait_for(text);
+        let (y, line) = screen
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains(text))
+            .unwrap();
+        let prefix = &line[..line.find(text).unwrap()];
+        let x = unicode_width::UnicodeWidthStr::width(prefix);
+        let sgr = format!("\x1b[<0;{};{}M\x1b[<0;{};{}m", x + 1, y + 1, x + 1, y + 1);
+        assert!(
+            t.cmd(&["send-keys", "-t", "e2e", "-l", &sgr])
+                .status
+                .success()
+        );
+    };
+
+    assert!(
+        t.cmd(&["resize-window", "-t", "e2e", "-x", "80", "-y", "24"])
+            .status
+            .success()
+    );
+    t.wait_for("u URLs");
+    assert!(!calls.exists(), "discovery opened a URL");
+    t.keys(&["m"]);
+    t.wait_for("mouse off");
+    t.keys(&["u", "Down", "Enter"]);
+    let screen = t.wait_for("▸ Sign-in");
+    assert!(
+        screen.contains("https://login.example.test/sign-in")
+            && screen.contains("1 invalid entry skipped"),
+        "{screen}"
+    );
+    assert!(
+        !screen.contains("file:///") && !calls.exists(),
+        "a non-open action sent a URL:\n{screen}"
+    );
+    t.keys(&["o"]);
+    t.wait_for("URL sent");
+    let first = "1\nhttps://login.example.test/sign-in\n";
+    expect_calls(first);
+    t.keys(&["Escape"]);
+    t.wait_for("q quit");
+    t.keys(&["m"]);
+    t.wait_for("mouse on");
+
+    assert!(
+        t.cmd(&["resize-window", "-t", "e2e", "-x", "120", "-y", "32"])
+            .status
+            .success()
+    );
+    click("u URLs");
+    click("https://login.example.test/sign-in");
+    t.wait_for("▸ Sign-in");
+    click("http://localhost:8000/api");
+    t.wait_for("▸ Backend");
+    assert_eq!(
+        std::fs::read_to_string(&calls).unwrap(),
+        first,
+        "row click opened a URL"
+    );
+    click("o open URL");
+    expect_calls(&format!("{first}1\nhttp://localhost:8000/api\n"));
+    click("esc close");
+    t.wait_for("q quit");
+    t.keys(&["q"]);
+    t.wait_for("DEVDECK-EXIT=0");
+    assert_eq!(t.flag("alternate_on"), "0");
+    assert_eq!(t.flag("mouse_any_flag"), "0");
+    assert_eq!(t.calls(), "", "URL actions invoked devenv");
 }
 
 #[test]

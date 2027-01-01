@@ -113,6 +113,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("?", "this help"),
             ("q", "quit (stacks keep running)"),
             ("Esc", "back out: search, full screen, selection"),
+            ("u", "stack URLs: j/k select, o open, Esc close"),
         ],
     ),
 ];
@@ -242,6 +243,11 @@ struct Hits {
     first_proc_y: u16,
     proc_offset: usize,
     logs_pane: Option<Rect>,
+    /// URL panel rows (two lines each) and the index of the first visible URL.
+    url_rows: Option<(Rect, usize)>,
+    /// The clickable URL hint in the dashboard or the open button in the URL panel.
+    url_action: Option<Rect>,
+    url_close: Option<Rect>,
 }
 
 fn inside(r: Option<Rect>, x: u16, y: u16) -> bool {
@@ -299,6 +305,8 @@ struct App {
     typing: Option<String>,
     /// Which port `O` opens next for the selected process.
     port_cursor: usize,
+    /// Check only metadata during discovery; read the file when requested.
+    has_target_file: bool,
     http: HashMap<HttpKey, Http>,
     http_checked: Option<Instant>,
     http_running: bool,
@@ -1027,6 +1035,7 @@ impl App {
             typing: None,
             demo: false,
             port_cursor: 0,
+            has_target_file: false,
             http: HashMap::new(),
             http_checked: None,
             http_running: false,
@@ -1114,6 +1123,7 @@ impl App {
             self.scroll = 0;
             self.cursor = None;
             self.anchor = None;
+            self.refresh_target_hint();
         }
     }
 
@@ -1261,6 +1271,9 @@ impl App {
                     self.set_status(format!("{name} went away; pick another stack"), true);
                 }
                 if self.mode == Mode::Dashboard {
+                    if !first_load {
+                        self.refresh_target_hint();
+                    }
                     self.maybe_check_http();
                 }
                 if self.mode == Mode::Dashboard {
@@ -1624,6 +1637,7 @@ impl App {
             KeyCode::Char('t') => self.toggle_dormant(),
             KeyCode::Char('b') => self.open_tasks(),
             KeyCode::Char('B') => self.open_worktrees(),
+            KeyCode::Char('u') if key.modifiers.is_empty() => self.open_service_urls(),
             KeyCode::Char('P') => self.open_ports(),
             KeyCode::Char('U') => self.open_usage(),
             KeyCode::Char('O') => self.open_next_port(),
@@ -1679,7 +1693,11 @@ impl App {
     }
 
     fn handle_mouse(&mut self, m: MouseEvent) -> Option<Exit> {
-        if self.confirm.is_some() || self.help || self.panel.is_some() {
+        if !self.mouse || self.confirm.is_some() || self.help {
+            return None;
+        }
+        if self.panel.is_some() {
+            self.service_url_mouse(m);
             return None;
         }
         let (x, y) = (m.column, m.row);
@@ -1726,7 +1744,9 @@ impl App {
     }
 
     fn click(&mut self, hits: &Hits, x: u16, y: u16) -> Option<Exit> {
-        if hits.tabs_y == Some(y) {
+        if inside(hits.url_action, x, y) {
+            self.open_service_urls();
+        } else if hits.tabs_y == Some(y) {
             if let Some(&(_, _, i)) = hits.tab_spans.iter().find(|(a, b, _)| x >= *a && x < *b) {
                 self.select_stack(i);
             }
@@ -2393,6 +2413,9 @@ impl App {
         if let Some(p) = &self.panel {
             return panels::hints(p);
         }
+        if self.mode == Mode::Dashboard && self.has_target_file && self.stack().is_some() {
+            add("u", "URLs");
+        }
         if self.mode == Mode::Picker {
             add("enter", "attach");
             add("j/k", "move");
@@ -2641,6 +2664,10 @@ impl App {
             area.width as usize,
             t,
         );
+        let url_panel = matches!(self.panel, Some(panels::Panel::ServiceUrls(_)));
+        if self.mouse && (url_panel || self.has_target_file && !overlay) {
+            self.hit_url_footer(&line, area, url_panel);
+        }
         f.render_widget(line, area);
     }
 
@@ -3632,6 +3659,9 @@ pub fn strip_ansi(s: &str) -> String {
 
 #[path = "ui_panels.rs"]
 mod panels;
+
+#[path = "ui_service_urls.rs"]
+mod service_urls_panel;
 
 #[cfg(test)]
 #[path = "ui_feature_tests.rs"]
