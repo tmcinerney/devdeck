@@ -37,6 +37,13 @@ long flag names shown below in commands you write.
    per process and per stack, for "why is the laptop slow".
    The phase is the health signal. Old error lines in a log (Postgres logs everything,
    including past `FATAL` lines, to stderr) do not mean a `ready` process is broken.
+
+   In the dashboard, select a stack and press `u` to show its service URLs from the
+   optional `devdeck.targets.toml` (`[[targets]]` entries with `label` and `url`). Use
+   `j`/`k` or click to select, `o` or click `open URL` to open (copies over SSH), and
+   `Esc` to close. The file is literal data: no commands, variable expansion,
+   credentials, query strings, fragments or probes. Don't put secrets in labels or paths.
+
 3. **Read logs.** `devdeck logs PROCESS --tail 200`; `--grep REGEX --ignore-case
    --context 3` to search; no process name reads the whole stack. `--follow` streams.
    A `--grep` that matches nothing exits 1. The log has no timestamps of its own, so

@@ -1,0 +1,28 @@
+---
+source: src/ui_render_tests.rs
+expression: scrub_path(&empty)
+---
+ devdeck   1 stacks · 2 ready              filter: /warning  dev@laptop  ? help
+ ●app ○other  ○ empty stopped
+┌ empty · <stack folder>
+│Stopped. Press S to start it with `devenv up -d`.                             │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+┌ Logs ────────────────────────────────────────────────────────────────────────┐
+│                                                                              │
+│                                                                              │
+│ ┌ Service URLs · empty ────────────────────────────────────────────────────┐ │
+│ │No service URLs. Add [[targets]] to devdeck.targets.toml.                 │ │
+│ │                                                                          │ │
+│ │                                                                          │ │
+│ │                                                                          │ │
+│ └──────────────────────────────────────────────────────────────────────────┘ │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ esc close

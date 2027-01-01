@@ -19,6 +19,7 @@ pub mod mcp;
 pub mod ports;
 pub mod protocol;
 pub mod resources;
+mod service_urls;
 pub mod skill;
 pub mod theme;
 pub mod trust;

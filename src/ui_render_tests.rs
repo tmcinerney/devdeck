@@ -192,6 +192,165 @@ fn demo_worktrees_show_disk_at_wide_and_80_columns() {
 }
 
 #[test]
+fn service_urls_keyboard_keeps_log_state_and_uses_only_the_selected_stack() {
+    let scrub_path = |text: &str| {
+        let header = text.lines().nth(2).unwrap();
+        let (title, _) = header.split_once(" · /").unwrap();
+        text.replacen(header, &format!("{title} · <stack folder>"), 1)
+    };
+    let mut app = app_stack();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("app");
+    let other = temp.path().join("other");
+    let empty = temp.path().join("empty");
+    for folder in [&root, &other, &empty] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    let name = crate::service_urls::FILE;
+    std::fs::write(
+        root.join(name),
+        format!(
+            "[[targets]]\nlabel = 'Backend'\nurl = 'http://localhost:8000/api'\n\
+             [[targets]]\nlabel = 'Sign-in {}'\nurl = 'https://login.example.test/sign-in'\n\
+             [[targets]]\nlabel = 'hidden-label'\nurl = 'https://example.test/?token=hidden-value'\n",
+            "長い名前".repeat(25)
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        other.join(name),
+        "[[targets]]\nlabel = 'Other backend'\nurl = 'http://localhost:8100/'\n",
+    )
+    .unwrap();
+    app.stacks[0].root = root;
+    for root in [other, empty] {
+        app.stacks.push(Stack {
+            root,
+            ..Stack::default()
+        });
+    }
+    keys(&mut app, "1l/warning\nkm");
+    assert!(!app.mouse);
+    app.status = None;
+    let before = frame(&app, 80, 24);
+    assert!(
+        before.contains("u URLs") && before.contains("filter: /warning"),
+        "{before}"
+    );
+    keys(&mut app, "uj");
+    let narrow = frame(&app, 80, 24);
+    assert!(
+        narrow.contains("▸ Sign-in") && narrow.contains('…'),
+        "{narrow}"
+    );
+    assert!(
+        narrow.contains("https://login.example.test/sign-in"),
+        "{narrow}"
+    );
+    assert!(!narrow.contains("hidden-"), "{narrow}");
+    assert!(
+        narrow.contains("o open URL") && narrow.contains("esc close"),
+        "{narrow}"
+    );
+    insta::assert_snapshot!("service_urls_narrow", scrub_path(&narrow));
+
+    keys(&mut app, "\x1b");
+    assert_eq!(frame(&app, 80, 24), before);
+    keys(&mut app, "2u");
+    let wide = frame(&app, W, H);
+    assert!(
+        wide.contains("Service URLs · other") && wide.contains("http://localhost:8100/"),
+        "{wide}"
+    );
+    assert!(!wide.contains("login.example.test"), "{wide}");
+
+    keys(&mut app, "\x1b3uo");
+    let empty = frame(&app, 80, 24);
+    assert!(!empty.contains("o open URL"), "{empty}");
+    insta::assert_snapshot!("service_urls_missing", scrub_path(&empty));
+
+    let path = app.stack().unwrap().root.join(name);
+    std::fs::write(path, "[[targets]]\nlabel = 'private-invalid-value").unwrap();
+    keys(&mut app, "\x1buo");
+    let broken = frame(&app, 80, 24);
+    assert!(
+        broken.contains("Expected TOML with [[targets]] entries."),
+        "{broken}"
+    );
+    assert!(
+        !broken.contains("private-invalid-value") && !broken.contains("o open URL"),
+        "{broken}"
+    );
+}
+
+#[test]
+fn service_urls_mouse_selects_and_opens_separately() {
+    fn mouse(app: &mut App, needle: &str, kind: MouseEventKind) -> String {
+        let text = frame(app, W, H);
+        let (row, line) = text
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains(needle))
+            .expect(&text);
+        let column = line[..line.find(needle).unwrap()].width() as u16;
+        app.handle_mouse(MouseEvent {
+            kind,
+            row: row as u16,
+            column,
+            modifiers: KeyModifiers::NONE,
+        });
+        frame(app, W, H)
+    }
+    let mut app = demo();
+    app.demo = true;
+    keys(&mut app, "5");
+    let click = MouseEventKind::Down(MouseButton::Left);
+    let opened = mouse(&mut app, "u URLs", click);
+    assert!(
+        opened.contains("Service URLs · billing") && opened.contains("▸ Backend"),
+        "{opened}"
+    );
+    let selected = mouse(&mut app, "https://login.example.test/sign-in", click);
+    assert!(
+        selected.contains("▸ Sign-in") && !selected.contains("URL not opened"),
+        "{selected}"
+    );
+    let scrolled = mouse(&mut app, "▸ Sign-in", MouseEventKind::ScrollUp);
+    assert!(scrolled.contains("▸ Backend"), "{scrolled}");
+    insta::assert_snapshot!("service_urls_wide", scrolled);
+    let attempted = mouse(&mut app, "o open URL", click);
+    assert!(attempted.contains("preview: URL not opened"), "{attempted}");
+    let closed = mouse(&mut app, "esc close", click);
+    assert!(
+        closed.contains("q quit") && !closed.contains("Service URLs · billing"),
+        "{closed}"
+    );
+}
+
+#[test]
+fn service_urls_scrolls_past_one_screen() {
+    let mut app = app_stack();
+    let temp = tempfile::tempdir().unwrap();
+    let text = (1..=40)
+        .map(|i| format!("[[targets]]\nlabel = 'Service {i}'\nurl = 'https://example.test/{i}'\n"))
+        .collect::<String>();
+    std::fs::write(temp.path().join(crate::service_urls::FILE), text).unwrap();
+    app.stacks[0].root = temp.path().to_path_buf();
+    keys(&mut app, "u");
+    assert!(frame(&app, 80, 24).contains("▸ Service 1"));
+    keys(&mut app, &"j".repeat(45));
+    let last = frame(&app, 80, 24);
+    assert!(
+        last.contains("▸ Service 40") && last.contains("40 of 40 URLs"),
+        "{last}"
+    );
+    assert!(
+        last.contains("o open URL") && last.contains("esc close"),
+        "{last}"
+    );
+}
+
+#[test]
 fn optional_processes_never_started_and_stopped() {
     // Required processes are ready; one optional process never started and one was
     // stopped. Neither counts against the stack, which reads 2/2 and ready.
@@ -218,6 +377,10 @@ fn help_fits_80x24_by_scrolling_and_any_other_key_closes_it() {
     }
     let last = frame(&app, 80, 24);
     assert!(last.contains("quit (stacks keep running)"), "{last}");
+    assert!(
+        last.contains("stack URLs: j/k select, o open, Esc close"),
+        "{last}"
+    );
     // Scrolling past the end costs nothing: one k moves up at once.
     keys(&mut app, "k");
     assert_ne!(frame(&app, 80, 24), last);
