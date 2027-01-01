@@ -4,7 +4,7 @@
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
-use crate::completion::RuntimeValue;
+use crate::completion::{RuntimeValue, StackScope};
 
 /// See and control every running devenv stack on this machine.
 ///
@@ -142,16 +142,18 @@ pub enum Cmd {
         json: bool,
     },
     /// Hand the terminal to `devenv processes attach` for a stack; with no stack, choose one.
+    #[command(add = StackScope::RunningFolder)]
     Attach {
         /// Stack id, name, folder or unique part of its id. Omit to choose interactively.
         #[arg(add = RuntimeValue::Stack)]
         stack: Option<String>,
     },
     /// Start a stopped stack in the background (`devenv up -d` in its folder).
+    #[command(add = StackScope::Startable)]
     Up {
         /// Stacks (ids, names, unique parts) or devenv folders; several start one by one.
         /// Omit to start the current folder's stack.
-        #[arg(add = RuntimeValue::StackOrFolder)]
+        #[arg(add = RuntimeValue::Stack)]
         stacks: Vec<String>,
         #[command(flatten)]
         stack: StackArg,
@@ -186,6 +188,7 @@ pub enum Cmd {
     },
     /// List the tasks a stack's devenv.nix declares (`devenv tasks list`, cached until
     /// its devenv files change). Works on stopped stacks.
+    #[command(add = StackScope::Folder)]
     Tasks {
         #[command(flatten)]
         stack: StackArg,
@@ -201,6 +204,7 @@ pub enum Cmd {
     },
     /// Run a task (`devenv tasks run TASK` in the stack's folder); its output prints as
     /// it comes and the exit status is the task's.
+    #[command(add = StackScope::Folder)]
     Run {
         /// Task name, as `devdeck tasks` shows it (e.g. `app:build`).
         task: String,
@@ -212,6 +216,7 @@ pub enum Cmd {
     },
     /// Open a shell in a stack's environment (`devenv shell` in its folder, behind its
     /// group's launch prefix), or run one command in it: `devdeck shell -s api -- pytest`.
+    #[command(add = StackScope::Folder)]
     Shell {
         #[command(flatten)]
         stack: StackArg,
@@ -223,11 +228,13 @@ pub enum Cmd {
         cmd: Vec<String>,
     },
     /// Open a stack's folder in the editor (config `editor`, else $VISUAL or $EDITOR).
+    #[command(add = StackScope::Folder)]
     Edit {
         #[command(flatten)]
         stack: StackArg,
     },
     /// Shut a stack down (`devenv processes down`): its processes and its manager.
+    #[command(add = StackScope::RunningFolder)]
     Down {
         /// Stacks to shut down; omit for the current folder's stack.
         #[arg(add = RuntimeValue::Stack)]
@@ -262,6 +269,7 @@ pub enum Cmd {
     },
     /// Print a line whenever a process gives up or crash-loops (restarts 3 times in two
     /// minutes), in every running stack or one, until interrupted.
+    #[command(add = StackScope::Discovered)]
     Watch {
         #[command(flatten)]
         stack: StackArg,

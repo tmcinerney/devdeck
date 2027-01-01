@@ -1,7 +1,7 @@
 //! Exercise the installed-script interface in real shells, using only local fixtures.
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -79,7 +79,15 @@ impl Fixture {
         fixture.managers.push(fixture.manager(
             "shop-login/api",
             "a",
-            Some(&["worker-api", "web-api", "shared", "--all", "line\nbreak"]),
+            Some(&[
+                "worker-api",
+                "web-api",
+                "shared",
+                "api",
+                "literal $cash;[ok] it's \"quoted\"!",
+                "--all",
+                "line\nbreak",
+            ]),
         ));
         fixture.managers.push(fixture.manager(
             "ops team",
@@ -112,6 +120,16 @@ impl Fixture {
         let mut cmd = Command::new(executable);
         cmd.env_clear()
             .env("TERM", "xterm-256color")
+            .env(
+                "LC_ALL",
+                if cfg!(target_os = "macos") {
+                    "en_US.UTF-8"
+                } else {
+                    "C.UTF-8"
+                },
+            )
+            .env("FIXTURE_DEVDECK", env!("CARGO_BIN_EXE_devdeck"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("PATH", path)
             .env("HOME", self.path())
             .env("XDG_CONFIG_HOME", self.path().join("config"))
@@ -123,14 +141,95 @@ impl Fixture {
         cmd
     }
 
-    fn fish_request(&self, args: &[&str]) -> String {
-        let output = self
-            .command("devdeck")
-            .env("DEVDECK_COMPLETE", "fish")
-            .arg("--")
+    fn record_shell_calls(&self) {
+        let wrapper = self.path().join("devdeck");
+        std::fs::remove_file(&wrapper).unwrap();
+        std::fs::write(
+            &wrapper,
+            r#"#!/bin/sh
+if [ -n "$DEVDECK_COMPLETE" ]; then
+    printf '%s' "$#" > "$HOME/callback-argc"
+elif [ "$1" != completions ]; then
+    printf '%s\0' "$@" > "$HOME/submitted.tmp"
+    mv "$HOME/submitted.tmp" "$HOME/submitted"
+    exit
+fi
+exec "$FIXTURE_DEVDECK" "$@"
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn git(&self, path: &str, args: &[&str]) {
+        let out = self
+            .command("git")
+            .current_dir(self.path().join(path))
             .args(args)
             .output()
             .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn stopped_folders(&self) -> Manager {
+        let live = self.path().join("live/sibling");
+        let dormant = self.path().join("stopped/sibling");
+        std::fs::create_dir_all(&live).unwrap();
+        self.git("live/sibling", &["init", "-b", "main"]);
+        std::fs::write(live.join("devenv.nix"), "{}").unwrap();
+        self.git("live/sibling", &["add", "devenv.nix"]);
+        self.git(
+            "live/sibling",
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-m",
+                "fixture",
+            ],
+        );
+        self.git(
+            "live/sibling",
+            &["worktree", "add", "-b", "topic", dormant.to_str().unwrap()],
+        );
+
+        let trusted = self.path().join("trusted");
+        let devenv_home = self.path().join("devenv-home");
+        std::fs::create_dir_all(&trusted).unwrap();
+        std::fs::create_dir_all(&devenv_home).unwrap();
+        std::fs::write(
+            devenv_home.join("allowed"),
+            format!("{}\n", trusted.display()),
+        )
+        .unwrap();
+        self.manager("live/sibling", "d", Some(&["sibling-worker"]))
+    }
+
+    fn fish_request(&self, args: &[&str]) -> String {
+        self.request(self.command("devdeck"), args)
+    }
+
+    fn request(&self, mut cmd: Command, args: &[&str]) -> String {
+        let mut child = cmd
+            .env("DEVDECK_COMPLETE", "fish")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        {
+            let mut stdin = child.stdin.take().unwrap();
+            for arg in args {
+                write!(stdin, "{arg}\0").unwrap();
+            }
+        }
+        let output = child.wait_with_output().unwrap();
         assert!(output.status.success());
         assert!(
             output.stderr.is_empty(),
@@ -179,6 +278,26 @@ fn completion_does_not_wait_for_an_offline_manager_or_use_another_stack_in_its_p
     );
 }
 
+#[test]
+fn incomplete_worktree_discovery_does_not_publish_wrong_stack_ids() {
+    let fixture = Fixture::new();
+    let _sibling = fixture.stopped_folders();
+    let git = fixture.path().join("git");
+    std::fs::write(&git, "#!/bin/sh\nexec sleep 10\n").unwrap();
+    std::fs::set_permissions(git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut cmd = fixture.command("devdeck");
+    cmd.env("DEVDECK_WORKTREES", "1");
+    let start = Instant::now();
+    assert_eq!(
+        fixture.request(cmd, &["devdeck", "ps", "--stack", "sib"]),
+        ""
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(1),
+        "completion waited for git"
+    );
+}
+
 struct Terminal<'a> {
     fixture: &'a Fixture,
     server: String,
@@ -219,6 +338,40 @@ impl Terminal<'_> {
         self.wait_for(completed);
         self.run(&["send-keys", "C-u"]);
     }
+
+    fn submit_completion(&self, typed: &str, expected: &[&str]) {
+        let submitted = self.fixture.path().join("submitted");
+        let argc = self.fixture.path().join("callback-argc");
+        for path in [&submitted, &argc] {
+            if path.exists() {
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+        self.run(&["send-keys", "-l", typed]);
+        self.run(&["send-keys", "Tab", "Enter"]);
+        let until = Instant::now() + Duration::from_secs(3);
+        let actual = loop {
+            if let Ok(bytes) = std::fs::read(&submitted) {
+                break bytes;
+            }
+            assert!(
+                Instant::now() < until,
+                "no submitted argv:\n{}",
+                self.run(&["capture-pane", "-p"])
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let expected = expected
+            .iter()
+            .map(|arg| format!("{arg}\0"))
+            .collect::<String>();
+        assert_eq!(actual, expected.as_bytes());
+        assert_eq!(
+            std::fs::read_to_string(argc).unwrap(),
+            "0",
+            "completion should take stdin, not argv"
+        );
+    }
 }
 
 impl Drop for Terminal<'_> {
@@ -230,6 +383,9 @@ impl Drop for Terminal<'_> {
 fn shell(name: &str, args: &[&str], setup: &str) {
     let fixture = Fixture::new();
     let _offline = fixture.manager("db:backup", "c", None);
+    let _sibling = fixture.stopped_folders();
+    let _unicode = fixture.manager("café", "e", Some(&["unicode-worker"]));
+    fixture.record_shell_calls();
     let executable = if name == "bash" {
         std::env::var("DEVDECK_TEST_BASH").unwrap_or_else(|_| name.into())
     } else {
@@ -257,7 +413,12 @@ fn shell(name: &str, args: &[&str], setup: &str) {
     let mut start = vec!["new-session", "-d", "-x", "160", "-y", "24", &executable];
     start.extend_from_slice(args);
     terminal.run(&start);
-    terminal.run(&["send-keys", "-l", setup]);
+    let config = if name == "fish" {
+        "set -gx DEVDECK_WORKTREES 1; set -gx DEVDECK_AVAILABLE 1; set -gx DEVENV_HOME $HOME/devenv-home"
+    } else {
+        "export DEVDECK_WORKTREES=1 DEVDECK_AVAILABLE=1 DEVENV_HOME=$HOME/devenv-home"
+    };
+    terminal.run(&["send-keys", "-l", &format!("{config}; {setup}")]);
     terminal.run(&["send-keys", "Enter"]);
     terminal.wait_for("\ntest>");
     terminal.tab("devdeck log", "test> devdeck logs");
@@ -304,6 +465,58 @@ fn shell(name: &str, args: &[&str], setup: &str) {
     terminal.run(&["send-keys", "-l", "cd shop-login/api"]);
     terminal.run(&["send-keys", "Enter"]);
     terminal.tab("devdeck logs worker-", "test> devdeck logs worker-api");
+    terminal.tab(
+        "devdeck logs -s café unicode-",
+        "test> devdeck logs -s café unicode-worker",
+    );
+    terminal.tab("devdeck ps --stack caf", "test> devdeck ps --stack café");
+    if name == "bash" {
+        let suffix = " --json";
+        terminal.run(&[
+            "send-keys",
+            "-l",
+            &format!("devdeck logs -s café unicode-{suffix}"),
+        ]);
+        let mut left = vec!["send-keys"];
+        left.extend(std::iter::repeat_n("Left", suffix.len()));
+        terminal.run(&left);
+        terminal.run(&["send-keys", "Tab"]);
+        terminal.wait_for("test> devdeck logs -s café unicode-worker");
+        terminal.run(&["send-keys", "C-e", "C-u"]);
+    }
+    terminal.tab(
+        "devdeck logs -s sibling:main sibling-",
+        "test> devdeck logs -s sibling:main sibling-worker",
+    );
+    terminal.tab(
+        "devdeck ps --stack sibl",
+        "test> devdeck ps --stack sibling:main",
+    );
+    terminal.tab(
+        "devdeck up --stack sibl",
+        "test> devdeck up --stack sibling:topic",
+    );
+    terminal.tab("devdeck up sib", "test> devdeck up sibling:topic");
+    terminal.tab(
+        "devdeck tasks --stack tru",
+        "test> devdeck tasks --stack trusted",
+    );
+    terminal.tab(
+        "devdeck tasks --stack sibling:to",
+        "test> devdeck tasks --stack sibling:topic",
+    );
+
+    // Check the final argv, not just the displayed line: the process must not gain a
+    // directory slash or expand shell syntax, and the callback must not expose the line.
+    terminal.run(&["send-keys", "-l", "cd .."]);
+    terminal.run(&["send-keys", "Enter"]);
+    terminal.submit_completion("devdeck logs ap", &["logs", "api"]);
+    let literal = ["logs", "literal $cash;[ok] it's \"quoted\"!"];
+    terminal.submit_completion("devdeck logs lite", &literal);
+    if name == "bash" {
+        terminal.submit_completion("devdeck logs \"lite", &literal);
+        terminal.submit_completion("devdeck logs 'lite", &literal);
+    }
 }
 
 #[test]

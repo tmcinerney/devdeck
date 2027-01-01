@@ -69,9 +69,11 @@ Bash, Zsh and Fish complete commands, flags, stack ids (`--stack <Tab>`) and pro
 names (`devdeck logs <Tab>`). Process suggestions follow `--stack` or the current
 stack's folder. In Fish, put `--stack` before the cursor. Outside a stack, suggestions
 are names unique to an answering stack. An offline manager offers no process names.
+`up` and `tasks` also complete known stopped stacks.
 
 The Nix package installs the scripts. For other installations, load the script
-from your shell startup file so it matches the installed binary:
+from your shell startup file so it matches the installed binary. Reload saved
+completion scripts after upgrading.
 
 | Shell | Startup command |
 |---|---|
