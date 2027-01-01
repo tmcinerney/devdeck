@@ -270,6 +270,16 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Stream stack lifecycle and process health snapshots, including stopped stacks.
+    ///
+    /// Prints a snapshot as soon as discovery finishes, even if empty. Then prints a
+    /// new complete snapshot when the list or status changes. Read-only; no disk scan
+    /// or network health checks. Stops on Ctrl-C or when the output pipe closes.
+    Stream {
+        /// One JSON object per line: version (1), type (snapshot), stacks (as in ls --all --json).
+        #[arg(long, required = true)]
+        json: bool,
+    },
     /// Stream phase changes (e.g. server starting -> ready, worker -> gave_up) until
     /// interrupted, from one stack or every running one.
     Events {

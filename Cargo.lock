@@ -416,6 +416,7 @@ dependencies = [
  "libc",
  "ratatui",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "shlex",
