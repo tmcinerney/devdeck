@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 2,
+  "id": "devdeck",
+  "name": "Devdeck",
+  "version": "0.1.0",
+  "description": "See and control the active worktree's devenv stacks in Orca's right sidebar.",
+  "license": "MIT",
+  "engines": { "orca": ">=1.4.328" },
+  "execution": "trusted-worker",
+  "main": "src/worker.ts",
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "settings:own" },
+    { "kind": "terminal:send" }
+  ],
+  "contributes": {
+    "panels": [
+      { "id": "stacks", "title": "Devdeck", "icon": "activity", "entry": "src/panel.tsx", "ui": "components" }
+    ],
+    "settings": [
+      {
+        "key": "devdeckPath",
+        "title": "Devdeck executable",
+        "description": "Absolute path to devdeck. Leave blank to search PATH and common install locations.",
+        "type": "string",
+        "default": ""
+      }
+    ]
+  }
+}

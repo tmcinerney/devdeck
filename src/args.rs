@@ -25,6 +25,37 @@ pub struct StackArg {
     pub stack: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum StackOperation {
+    Up,
+    Down,
+    Terminate,
+    Start,
+    Stop,
+    Restart,
+    RestartAll,
+    Wait,
+    Tasks,
+    Run,
+}
+
+#[derive(Args)]
+pub struct ExactStackAction {
+    /// Operation to perform on the selected stack.
+    pub operation: StackOperation,
+    /// Exact canonical stack root from `ls --all --json`.
+    #[arg(long)]
+    pub root: PathBuf,
+    /// Exact canonical runtime from `ls --all --json`; omit for a stopped stack.
+    #[arg(long, requires = "pid")]
+    pub runtime: Option<PathBuf>,
+    /// Manager PID from the same snapshot; omit for a stopped stack.
+    #[arg(long, requires = "runtime", value_parser = clap::value_parser!(i32).range(1..))]
+    pub pid: Option<i32>,
+    /// Exact process or task name, for start, stop, restart or run.
+    pub name: Option<String>,
+}
+
 #[derive(Subcommand)]
 pub enum Cmd {
     /// Open the interactive dashboard (the default).
@@ -57,6 +88,13 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Act on one exact stack from `ls --all --json`, refusing changed identities.
+    ///
+    /// Up requires a stopped stack. Down requests SIGTERM from an answering manager;
+    /// terminate is for a hung manager whose socket peer can still be verified. Both
+    /// signal only the selected manager, without falling back to SIGKILL. Confirm
+    /// disruptive actions before invoking this command.
+    StackAction(ExactStackAction),
     /// List processes with phase, restarts and ports, across running stacks.
     Ps {
         #[command(flatten)]

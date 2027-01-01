@@ -146,6 +146,7 @@ fn run() -> Result<()> {
             cmd,
         } => jump::shell_cmd(stack.stack.as_deref(), &cmd, dry_run),
         Cmd::Edit { stack } => jump::edit_cmd(stack.stack.as_deref()),
+        Cmd::StackAction(args) => devdeck::stack_action::run(args),
         Cmd::Run {
             task,
             stack,

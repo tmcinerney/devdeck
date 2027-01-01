@@ -673,6 +673,14 @@ fn wait_on(s: &Stack, timeout: u64, json: bool) -> Result<bool> {
     let socket = socket_of(s)?;
     let procs = protocol::settle(&socket, Duration::from_secs(timeout))
         .with_context(|| format!("{} didn't settle within {timeout}s", s.id()))?;
+    report_settled(s, &procs, json)
+}
+
+pub(crate) fn report_settled(
+    s: &Stack,
+    procs: &[protocol::ProcessInfo],
+    json: bool,
+) -> Result<bool> {
     let failed: Vec<&str> = procs
         .iter()
         .filter(|p| p.phase == Phase::GaveUp)
@@ -688,7 +696,7 @@ fn wait_on(s: &Stack, timeout: u64, json: bool) -> Result<bool> {
             }))?
         );
     } else {
-        for p in &procs {
+        for p in procs {
             println!("{}  {:<20}  {}", s.id(), p.name, p.phase.label());
         }
     }

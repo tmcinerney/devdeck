@@ -19,6 +19,7 @@ pub mod ports;
 pub mod protocol;
 pub mod resources;
 pub mod skill;
+pub mod stack_action;
 pub mod theme;
 pub mod trust;
 pub mod ui;

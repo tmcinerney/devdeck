@@ -23,6 +23,9 @@ fn fake_manager(runtime: &Path) {
                 let mut conn = conn;
                 let mut req = String::new();
                 let _ = BufReader::new(&conn).read_line(&mut req);
+                if req.is_empty() {
+                    return;
+                }
                 let reply = if req.contains("\"list\"") {
                     format!(r#"{{"status":"process_list","processes":[{web}]}}"#)
                 } else if req.contains("\"logs\"") && req.contains("\"lines\":100000") {
@@ -33,6 +36,8 @@ fn fake_manager(runtime: &Path) {
                 } else if req.contains("\"logs\"") {
                     r#"{"status":"process_logs","stdout":"listening on 8000\nGET / 200","stderr":"ERROR db timeout"}"#
                         .into()
+                } else if req.contains("\"stop\"") || req.contains("\"wait\"") {
+                    r#"{"status":"ok"}"#.into()
                 } else {
                     r#"{"status":"error","message":"not in this fake"}"#.into()
                 };
@@ -50,10 +55,15 @@ struct Env {
 
 /// A temp folder with a runtime dir served by the fake manager and an empty config.
 fn env() -> Env {
+    let env = empty_env();
+    fake_manager(&env.runtime);
+    env
+}
+
+fn empty_env() -> Env {
     // Short names: Unix socket paths are limited to about 100 bytes.
     let dir = tempfile::Builder::new().prefix("dc").tempdir().unwrap();
     let runtime = dir.path().join("r");
-    fake_manager(&runtime);
     let config = dir.path().join("config.toml");
     std::fs::write(&config, "").unwrap();
     Env {
@@ -83,6 +93,167 @@ fn command(env: &Env, args: &[&str]) -> Command {
 
 fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
+}
+
+#[test]
+fn exact_stack_actions_refuse_changed_targets_or_socket_peers() {
+    use std::os::unix::process::CommandExt;
+
+    let e = env();
+    let listed = devdeck(&e, &["ls", "--all", "--json"]);
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let runtime = listed[0]["runtime"].as_str().unwrap();
+    let root = listed[0]["root"].as_str().unwrap();
+    let pid = listed[0]["pid"].as_i64().unwrap().to_string();
+    let invoke = |op, root, runtime, pid, name: &[&str]| {
+        let mut args = vec![
+            "stack-action",
+            op,
+            "--root",
+            root,
+            "--runtime",
+            runtime,
+            "--pid",
+            pid,
+        ];
+        args.extend(name);
+        devdeck(&e, &args)
+    };
+
+    let good = invoke("stop", root, runtime, &pid, &["--", "web"]);
+    assert!(good.status.success(), "{}", text(&good.stderr));
+    let wait = invoke("wait", root, runtime, &pid, &[]);
+    assert!(wait.status.success(), "{}", text(&wait.stderr));
+    assert!(text(&wait.stdout).contains("ready"));
+    let wrong_root = e.runtime.canonicalize().unwrap();
+    let stale_root = invoke(
+        "stop",
+        wrong_root.to_str().unwrap(),
+        runtime,
+        &pid,
+        &["web"],
+    );
+    assert!(text(&stale_root.stderr).contains("stack or manager changed"));
+    let wrong_runtime = invoke("stop", root, wrong_root.to_str().unwrap(), &pid, &["web"]);
+    assert!(text(&wrong_runtime.stderr).contains("stack or manager changed"));
+    let already_running = devdeck(&e, &["stack-action", "up", "--root", root]);
+    assert!(text(&already_running.stderr).contains("stack or manager changed"));
+    let missing_pid = devdeck(
+        &e,
+        &["stack-action", "down", "--root", root, "--runtime", runtime],
+    );
+    assert!(!missing_pid.status.success());
+    let responsive = invoke("terminate", root, runtime, &pid, &[]);
+    assert!(text(&responsive.stderr).contains("terminate requires a hung manager"));
+    let not_devenv = invoke("down", root, runtime, &pid, &[]);
+    assert!(text(&not_devenv.stderr).contains("wasn't signalled"));
+
+    // Discovery reads the replacement PID in the file, but the kernel still knows
+    // the socket is owned by this test process. No control bytes may go to that peer.
+    let mut child = Command::new("sleep")
+        .arg("30")
+        .current_dir(root)
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let replacement = child.id().to_string();
+    std::fs::write(
+        Path::new(runtime).join("processes/native-manager.pid"),
+        &replacement,
+    )
+    .unwrap();
+    let stale_pid = invoke("stop", root, runtime, &pid, &["web"]);
+    let wrong_peer = invoke("stop", root, runtime, &replacement, &["web"]);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(text(&stale_pid.stderr).contains("stack or manager changed"));
+    assert!(
+        text(&wrong_peer.stderr).contains("expected socket peer PID"),
+        "{}",
+        text(&wrong_peer.stderr)
+    );
+}
+
+#[test]
+fn hung_manager_subprocess() {
+    let Some(runtime) = std::env::var_os("DEVDECK_TEST_HUNG_MANAGER") else {
+        return;
+    };
+    let procs = Path::new(&runtime).join("processes");
+    let listener = std::os::unix::net::UnixListener::bind(procs.join("native.sock")).unwrap();
+    std::fs::write(
+        procs.join("native-manager.pid"),
+        std::process::id().to_string(),
+    )
+    .unwrap();
+    for conn in listener.incoming().flatten() {
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let _ = BufReader::new(&conn).read_line(&mut line);
+            if !line.is_empty() {
+                // Keep the connection open without answering discovery's list request.
+                let _ = BufReader::new(conn).read_line(&mut line);
+            }
+        });
+    }
+}
+
+#[test]
+fn exact_recovery_signals_only_the_verified_hung_fixture() {
+    use std::os::unix::process::ExitStatusExt;
+    use std::time::{Duration, Instant};
+
+    let e = empty_env();
+    let root = e.runtime.parent().unwrap().canonicalize().unwrap();
+    let runtime = root.join("r/devenv-h");
+    let procs = runtime.join("processes");
+    std::fs::create_dir_all(&procs).unwrap();
+    // The dashboard's verifier requires an executable named devenv on macOS and
+    // the runtime path in its command line on Linux.
+    let bin = runtime.join("devenv-fixture");
+    std::fs::copy(std::env::current_exe().unwrap(), &bin).unwrap();
+    let mut child = Command::new(bin)
+        .args(["--exact", "hung_manager_subprocess"])
+        .env("DEVDECK_TEST_HUNG_MANAGER", &runtime)
+        .current_dir(&root)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(3);
+    let pid_file = procs.join("native-manager.pid");
+    let pid = child.id().to_string();
+    while std::fs::read_to_string(&pid_file).as_deref().ok() != Some(pid.as_str())
+        && Instant::now() < until
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let out = devdeck(
+        &e,
+        &[
+            "stack-action",
+            "terminate",
+            "--root",
+            root.to_str().unwrap(),
+            "--runtime",
+            runtime.to_str().unwrap(),
+            "--pid",
+            &pid,
+        ],
+    );
+    let until = Instant::now() + Duration::from_secs(2);
+    let signal = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status.signal();
+        }
+        if Instant::now() >= until {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(signal, Some(libc::SIGTERM));
 }
 
 #[test]

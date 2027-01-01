@@ -12,7 +12,7 @@ fn devdeck(root: &Path, cwd: &Path, args: &[&str]) -> Output {
         .env("DEVDECK_CONFIG", root.join("config.toml"))
         .env("DEVDECK_RUNTIME_DIRS", root.join("runtimes"))
         .env("DEVDECK_DEVENV", root.join("devenv"))
-        .env("DEVDECK_PIN", "")
+        .env("DEVDECK_PIN", root.join("shop"))
         .env("DEVDECK_AVAILABLE", "0")
         .env("DEVDECK_WORKTREES", "0")
         .env("XDG_CACHE_HOME", root.join("cache"))
@@ -51,7 +51,7 @@ fn up_by_path_or_from_the_folder_uses_the_groups_launch_prefix() {
     std::fs::write(
         &devenv,
         format!(
-            "#!/bin/sh\necho \"${{LAUNCHED_VIA:-bare}} $*\" >> '{}'\n",
+            "#!/bin/sh\nif [ \"$1 $2\" = 'tasks list' ]; then printf '%s\\n' '[{{\"name\":\"app:build\",\"type\":\"oneshot\"}}]'; fi\necho \"${{LAUNCHED_VIA:-bare}} $*\" >> '{}'\n",
             calls.display()
         ),
     )
@@ -80,9 +80,39 @@ fn up_by_path_or_from_the_folder_uses_the_groups_launch_prefix() {
         String::from_utf8_lossy(&inside.stderr)
     );
 
+    let exact = devdeck(&root, &root, &["stack-action", "up", "--root", shop_arg]);
+    assert!(
+        exact.status.success(),
+        "{}",
+        String::from_utf8_lossy(&exact.stderr)
+    );
+    let tasks = devdeck(&root, &root, &["stack-action", "tasks", "--root", shop_arg]);
+    assert!(
+        tasks.status.success(),
+        "{}",
+        String::from_utf8_lossy(&tasks.stderr)
+    );
+    assert!(String::from_utf8_lossy(&tasks.stdout).contains("app:build"));
+    let bad = devdeck(
+        &root,
+        &root,
+        &["stack-action", "run", "--root", shop_arg, "--", "--help"],
+    );
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("invalid task name"));
+    let run = devdeck(
+        &root,
+        &root,
+        &["stack-action", "run", "--root", shop_arg, "--", "app:build"],
+    );
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+
     assert_eq!(
         std::fs::read_to_string(&calls).unwrap(),
-        "prefix up -d\nprefix up -d\n",
-        "both ran behind the prefix, as the dry run said"
+        "prefix up -d\nprefix up -d\nprefix up -d\nbare tasks list --json\nprefix tasks run app:build\n",
+        "all launches addressed the fixture folder; task execution kept the prefix"
     );
 }
