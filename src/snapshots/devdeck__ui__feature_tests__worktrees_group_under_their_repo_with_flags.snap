@@ -5,7 +5,7 @@ expression: text
  devdeck   1 stacks · 1 ready                                                                        dev@laptop  ? help
 ┌ Stacks ──────────────────────────┐┌ shop-login · login-fix · /home/dev/src/shop-login ───────────────────────────────┐
 │▸┌ Worktrees ───────────────────────────────────────────────────────────────────────────────────────────────────────┐ │
-│ │   worktree    branch      vs base  commit        disk  flags · stacks                                            │ │
+│ │   worktree    branch      vs base  commit        disk  state · stacks                                            │ │
 │ │                                                                                                                  │─┘
 │ │shop  /home/dev/src/shop  · compared with origin/main                                                             │─┐
 │ │▸● shop-login  login-fix    +3 −12      1m     2.0 GiB  changes  shop-login 1/1                                   │ │
@@ -33,4 +33,4 @@ expression: text
 │ │                                                                                                                  │ │
 │ └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ │
 └──────────────────────────────────┘└──────────────────────────────────────────────────────────────────────────────────┘
- enter go to its stack  S start it  j/k move  r re-read  esc close
+ enter go to its stack  S start it  j/k move  r refresh  esc close

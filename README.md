@@ -114,9 +114,10 @@ total (`null` in JSON), and unreadable entries within a worktree are skipped.
 Disk use is allocated space in `.devenv` (including local database state), `.direnv`,
 `node_modules`, `.venv`, `target`, `pgdata` and `postgres-data` directories within the
 worktree. Nested checkouts are separate and hard links count once per worktree.
-Symlinks, source files outside those directories, external state and the Nix store
-are not counted. This isn't a forecast of space you'll free: other checkouts or
-filesystem snapshots may share the same data.
+The scan stays on the worktree's filesystem and skips symlinks and other devices
+mounted beneath it. Source files outside those directories, external state and
+the Nix store are not counted. This isn't a forecast of space you'll free: other
+checkouts or filesystem snapshots may share the same data.
 
 Every flag has a long name; the short ones are `-a` `--all`, `-s` `--stack`, `-n`
 `--tail`, `-f` `--follow`, `-g` `--grep`, `-i` `--ignore-case`, `-v` `--invert`, `-C`
@@ -221,7 +222,7 @@ Vim motions and arrow keys both work, and so does the mouse.
 | `W` | Wait until every process in the stack settles, then summarise (`3 ready, 1 gave_up`) |
 | `t` | Show or hide stopped stacks (folders devenv is allowed in, other worktrees of the same repos), so `S` can start one. With nothing running they are always shown |
 | `b` | The stack's tasks (`devenv tasks list`, cached until its devenv files change): `enter` picks one and `enter` again runs it and shows its output, `x` stops it (devdeck also stops a task still running when it quits), `r` re-reads, `a` adds devenv's own |
-| `B` | Every worktree of each repo with a stack, grouped by repo: branch against main (`+3 −12`), last commit, disk use, flags (`merged`, `idle 21d`, `changes`, `in use`) and stacks. `r` rechecks; `enter` goes to its stack, `S` starts it |
+| `B` | Every worktree of each repo with a stack, grouped by repo: branch against main (`+3 −12`), last commit, disk use, flags (`merged`, `idle 21d`, `changes`, `in use`) and stacks. `r` refreshes the view, including disk use; `enter` goes to its stack, `S` starts it |
 | `P` | Every port of every running stack, sorted by port: clashes (two processes on one port) and stopped processes whose port is taken. `enter` goes to the process, `o` opens it |
 | `U` | CPU and memory of every running process and stack, refreshed every 2 s. A process counts every process it started |
 | `a` | Open `devenv processes attach` for that stack; Ctrl-C there detaches and returns to the dashboard, leaving the processes running |

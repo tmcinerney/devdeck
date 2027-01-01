@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 
 use serde::Serialize;
 
-use crate::discovery::{Health, Stack};
+use crate::discovery::{RunState, Stack};
 
 /// A worktree with no commit for this long, and nothing running, is idle.
 pub const IDLE_DAYS: i64 = 14;
@@ -53,6 +53,8 @@ pub struct WorktreeStack {
     pub key: PathBuf,
     pub live: bool,
     pub state: String,
+    #[serde(skip)]
+    pub(crate) failing: bool,
 }
 
 impl Worktree {
@@ -285,15 +287,19 @@ fn worktree_paths(main: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-pub fn stack_state(s: &Stack) -> String {
-    if s.run_state() != crate::discovery::RunState::Running {
-        return s.count_label();
+fn stack_state(s: &Stack) -> (String, bool) {
+    let run_state = s.run_state();
+    if run_state != RunState::Running {
+        return (s.count_label(), run_state == RunState::Hung);
     }
     let (ready, total) = s.ready_count();
-    match s.health() {
-        Health::Failing => format!("{ready}/{total} failing"),
-        _ => format!("{ready}/{total}"),
-    }
+    let failing = s.failed_count() > 0;
+    let state = if failing {
+        format!("{ready}/{total} failing")
+    } else {
+        format!("{ready}/{total}")
+    };
+    (state, failing)
 }
 
 /// Every worktree of every repo that has a stack (running or startable), with git
@@ -415,11 +421,15 @@ pub fn attach_stacks(repos: &mut [Repo], stacks: &[Stack]) {
             w.stacks = stacks
                 .iter()
                 .filter(|s| s.worktree.as_deref() == Some(canon.as_path()))
-                .map(|s| WorktreeStack {
-                    id: s.id(),
-                    key: s.key(),
-                    live: s.live,
-                    state: stack_state(s),
+                .map(|s| {
+                    let (state, failing) = stack_state(s);
+                    WorktreeStack {
+                        id: s.id(),
+                        key: s.key(),
+                        live: s.live,
+                        state,
+                        failing,
+                    }
                 })
                 .collect();
         }
@@ -599,6 +609,7 @@ mod tests {
             key: "/k".into(),
             live: true,
             state: "1/1".into(),
+            failing: false,
         });
         assert_eq!(w.idle_days(now), None);
         w.last_commit = Some(now - 3 * 86_400);

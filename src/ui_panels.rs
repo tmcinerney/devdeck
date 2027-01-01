@@ -200,7 +200,9 @@ pub(super) fn hints(p: &Panel) -> Vec<(&'static str, String)> {
                 out.push(h("S", "start it"));
                 out.push(h("j/k", "move"));
             }
-            out.push(h("r", "re-read"));
+            if w.repos.is_some() {
+                out.push(h("r", "refresh"));
+            }
             out.push(h("esc", "close"));
             out
         }
@@ -835,7 +837,7 @@ impl App {
         fn name(p: &Path) -> std::borrow::Cow<'_, str> {
             p.file_name().unwrap_or_default().to_string_lossy()
         }
-        // Leave room for the disk column and the first flags at 80 columns.
+        // Leave room for the disk column and a failing stack's state at 80 columns.
         let names = width.saturating_sub(53).max(14);
         let (max_name, max_branch) =
             repos
@@ -859,7 +861,7 @@ impl App {
         };
         let mut lines: Vec<Line> = vec![Line::styled(
             format!(
-                "   {:<nw$}  {:<bw$}  {:>8}  {:>6}  {:>10}  flags · stacks",
+                "   {:<nw$}  {:<bw$}  {:>8}  {:>6}  {:>10}  state · stacks",
                 "worktree", "branch", "vs base", "commit", "disk"
             ),
             th.muted(),
@@ -885,7 +887,10 @@ impl App {
                     sel_line = lines.len();
                 }
                 row += 1;
-                let (glyph, colour) = if wt.stacks.iter().any(|s| s.live) {
+                let failing = wt.stacks.iter().find(|s| s.failing);
+                let (glyph, colour) = if failing.is_some() {
+                    ("✕", th.error)
+                } else if wt.stacks.iter().any(|s| s.live) {
                     ("●", th.success)
                 } else if wt.stacks.is_empty() {
                     (" ", th.muted)
@@ -902,13 +907,7 @@ impl App {
                         .unwrap_or("-".into()),
                     disk::human(w.disk.get(&wt.path).copied().flatten()),
                 );
-                let flags = wt.flags(now).join(" ");
-                let stacks: Vec<String> = wt
-                    .stacks
-                    .iter()
-                    .map(|s| format!("{} {}", s.id, s.state))
-                    .collect();
-                let rest = width.saturating_sub(head.width() + 2);
+                let mut rest = width.saturating_sub(head.width() + 2);
                 let mut spans = vec![
                     Span::styled(if sel { "▸" } else { " " }, th.bold(th.focus)),
                     Span::styled(glyph, th.fg(colour)),
@@ -921,17 +920,36 @@ impl App {
                         },
                     ),
                 ];
-                if !flags.is_empty() {
-                    spans.push(Span::styled(
-                        truncate(&format!("{flags}  "), rest),
-                        th.fg(th.attention),
-                    ));
+                // Keep the first failure readable before flags or long stack IDs.
+                if rest > 0
+                    && let Some(stack) = failing
+                {
+                    let state = truncate(&format!("{}  ", stack.state), rest);
+                    rest = rest.saturating_sub(state.width());
+                    spans.push(Span::styled(state, th.fg(th.error)));
                 }
-                let used: usize = spans.iter().map(|s| s.content.width()).sum();
-                spans.push(Span::styled(
-                    truncate(&stacks.join(", "), width.saturating_sub(used)),
-                    th.muted(),
-                ));
+                if rest > 0 {
+                    let flags = wt.flags(now).join(" ");
+                    if !flags.is_empty() {
+                        let flags = truncate(&format!("{flags}  "), rest);
+                        rest = rest.saturating_sub(flags.width());
+                        spans.push(Span::styled(flags, th.fg(th.attention)));
+                    }
+                }
+                if rest > 0 {
+                    let mut stacks = String::new();
+                    for stack in &wt.stacks {
+                        if !stacks.is_empty() {
+                            stacks.push_str(", ");
+                        }
+                        stacks.push_str(&stack.id);
+                        if !failing.is_some_and(|s| std::ptr::eq(s, stack)) {
+                            stacks.push(' ');
+                            stacks.push_str(&stack.state);
+                        }
+                    }
+                    spans.push(Span::styled(truncate(&stacks, rest), th.muted()));
+                }
                 lines.push(Line::from(spans));
             }
         }

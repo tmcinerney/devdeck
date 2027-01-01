@@ -23,7 +23,10 @@ pub(crate) fn measure(roots: impl IntoIterator<Item = PathBuf>) -> Totals {
     let mut roots: Vec<_> = roots.into_iter().collect();
     roots.sort_unstable();
     roots.dedup();
-    let bytes: Vec<_> = roots.iter().map(|root| scan(root, &roots)).collect();
+    let bytes: Vec<_> = roots
+        .iter()
+        .map(|root| scan(root, &roots, |_, metadata| metadata.dev()))
+        .collect();
     roots.into_iter().zip(bytes).collect()
 }
 
@@ -46,10 +49,16 @@ fn allocated(m: &Metadata) -> u64 {
     m.blocks() * 512
 }
 
-fn scan(root: &Path, roots: &[PathBuf]) -> Option<u64> {
-    if !root.symlink_metadata().ok()?.is_dir() {
+fn scan(
+    root: &Path,
+    roots: &[PathBuf],
+    device: impl Fn(&fs::DirEntry, &Metadata) -> u64,
+) -> Option<u64> {
+    let metadata = root.symlink_metadata().ok()?;
+    if !metadata.is_dir() {
         return None;
     }
+    let root_device = metadata.dev();
     let mut bytes = 0;
     let mut linked = HashSet::new();
     let mut pending = vec![(root.to_path_buf(), false)];
@@ -63,7 +72,18 @@ fn scan(root: &Path, roots: &[PathBuf]) -> Option<u64> {
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
-            if kind.is_dir() {
+            if !(kind.is_dir() || counted && kind.is_file()) {
+                continue;
+            }
+            let Ok(m) = entry.metadata() else {
+                continue;
+            };
+            // Mounts can appear even outside the directories whose bytes we count.
+            // Check the device before probing a child or scheduling it for traversal.
+            if device(&entry, &m) != root_device {
+                continue;
+            }
+            if m.is_dir() {
                 let name = entry.file_name();
                 if name == ".git" {
                     continue;
@@ -76,13 +96,12 @@ fn scan(root: &Path, roots: &[PathBuf]) -> Option<u64> {
                     continue;
                 }
                 let count = counted || development_dir(&name);
-                if count && let Ok(m) = entry.metadata() {
+                if count {
                     bytes += allocated(&m);
                 }
                 pending.push((path, count));
             } else if counted
-                && kind.is_file()
-                && let Ok(m) = entry.metadata()
+                && m.is_file()
                 && (m.nlink() == 1 || linked.insert((m.dev(), m.ino())))
             {
                 bytes += allocated(&m);
@@ -183,5 +202,27 @@ mod tests {
         );
         assert_eq!(totals[&nested], Some(venv + blocks(&nested, &[".venv"])));
         assert_eq!(totals[&root.join("gone")], None);
+    }
+
+    #[test]
+    fn skips_other_devices_even_before_reaching_development_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let local = put(root, ".devenv/state/local.db");
+        put(root, ".devenv/state/mounted/db");
+        put(root, "external/api/node_modules/pkg");
+        put(root, ".devenv/state/mounted-file");
+        // Only the mount entry reports a different device. If the walker descends
+        // anyway, its descendants still look local and would inflate the total.
+        let size = scan(root, &[], |entry, metadata| {
+            match entry.file_name().to_str() {
+                Some("mounted" | "external" | "mounted-file") => metadata.dev() ^ 1,
+                _ => metadata.dev(),
+            }
+        });
+        assert_eq!(
+            size,
+            Some(local + blocks(root, &[".devenv", ".devenv/state"]))
+        );
     }
 }

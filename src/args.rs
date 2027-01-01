@@ -51,7 +51,7 @@ pub enum Cmd {
     /// Show disk use for running and stopped stacks, one row per worktree, largest first.
     ///
     /// Counts allocated bytes in local state, dependency and build directories.
-    /// Does not follow symlinks or include the Nix store and external state.
+    /// Skips symlinks, other mounted devices, the Nix store and external state.
     Du {
         /// Print JSON with exact disk_bytes.
         #[arg(long)]

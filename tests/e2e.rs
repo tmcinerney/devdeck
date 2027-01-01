@@ -264,7 +264,8 @@ fn worktrees_show_and_remeasure_disk_for_a_stopped_stack() {
     });
     t.wait_for("shop");
     t.keys(&["B"]);
-    let first = t.wait_for("1.0 MiB");
+    t.wait_for("1.0 MiB");
+    let first = t.wait_for("r refresh");
     assert!(
         first.contains("Worktrees") && first.contains("shop stopped"),
         "{first}"
@@ -288,6 +289,32 @@ fn worktrees_show_and_remeasure_disk_for_a_stopped_stack() {
     t.wait_for("DEVDECK-EXIT=0");
     assert_eq!(t.flag("alternate_on"), "0");
     assert_eq!(t.calls(), "");
+}
+
+#[test]
+fn worktrees_keeps_failures_visible_in_an_80x24_terminal() {
+    need_tmux!();
+    let t = start_fixture("worktrees-narrow", "demo", |_, _| {});
+    let resized = t.cmd(&["resize-window", "-t", "e2e", "-x", "80", "-y", "24"]);
+    assert!(
+        resized.status.success(),
+        "{}",
+        String::from_utf8_lossy(&resized.stderr)
+    );
+    t.wait_for("5 stacks");
+    t.keys(&["B"]);
+    let text = t.wait_for("2/3 failing");
+    let failing = text
+        .lines()
+        .find(|l| l.contains("2/3 failing"))
+        .expect(&text);
+    assert!(
+        failing.contains("✕ shop-check…") && failing.contains("2.3 GiB"),
+        "{failing}"
+    );
+    t.keys(&["B", "q"]);
+    t.wait_for("DEVDECK-EXIT=0");
+    assert_eq!(t.flag("alternate_on"), "0");
 }
 
 #[test]

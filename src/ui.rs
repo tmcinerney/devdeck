@@ -73,7 +73,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("!", "a shell in the stack's environment (exit returns)"),
             ("i", "open the stack's folder in the editor"),
             ("b", "the stack's tasks: list and run them"),
-            ("B", "every worktree: branch vs main, idle, merged"),
+            ("B", "worktrees: branch, disk, flags; r to refresh"),
             ("P", "every port of every stack, with clashes"),
             ("U", "CPU and memory per process and stack, live"),
         ],

@@ -175,7 +175,20 @@ fn demo_worktrees_show_disk_at_wide_and_80_columns() {
     keys(&mut app, "mB");
     assert!(!app.mouse);
     app.status = None; // The transient mouse hint has cleared.
-    insta::assert_snapshot!("demo_worktrees_80x24", frame(&app, 80, 24));
+    let narrow = frame(&app, 80, 24);
+    let failing = narrow
+        .lines()
+        .find(|l| l.contains("2/3 failing"))
+        .expect(&narrow);
+    assert!(
+        failing.contains("✕ shop-check…") && failing.contains("2.3 GiB"),
+        "{failing}"
+    );
+    assert!(
+        narrow.contains("r refresh") && narrow.contains("esc close"),
+        "{narrow}"
+    );
+    insta::assert_snapshot!("demo_worktrees_80x24", narrow);
 }
 
 #[test]
