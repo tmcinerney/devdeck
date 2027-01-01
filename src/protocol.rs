@@ -205,7 +205,15 @@ const MAX_REPLY: u64 = 4 << 20;
 
 /// Send one request and read one reply line, bounded in time and size.
 fn request(socket: &Path, body: &serde_json::Value, timeout: Duration) -> Result<String> {
-    let mut stream = connect(socket, timeout)?;
+    exchange(connect(socket, timeout)?, socket, body, timeout)
+}
+
+fn exchange(
+    mut stream: UnixStream,
+    socket: &Path,
+    body: &serde_json::Value,
+    timeout: Duration,
+) -> Result<String> {
     stream.write_all(format!("{body}\n").as_bytes())?;
     let mut line = String::new();
     if let Err(e) = BufReader::new(stream.take(MAX_REPLY)).read_line(&mut line) {
@@ -278,12 +286,108 @@ pub fn settle(socket: &Path, deadline: Duration) -> Result<Vec<ProcessInfo>> {
 /// the socket (rather than running `devenv processes ...` in the folder) guarantees the
 /// action reaches the exact manager on screen, even when profiles share a folder.
 pub fn control(socket: &Path, command: &str, names: &[String]) -> Result<String> {
-    let body = match command {
+    let line = request(
+        socket,
+        &control_body(command, names),
+        Duration::from_secs(10),
+    )?;
+    parse_control(&line)
+}
+
+fn control_body(command: &str, names: &[String]) -> serde_json::Value {
+    match command {
         "start" => serde_json::json!({"command": "start", "names": names}),
         _ => serde_json::json!({"command": command, "name": names.first()}),
-    };
-    let line = request(socket, &body, Duration::from_secs(10))?;
-    parse_control(&line)
+    }
+}
+
+/// The expected owner of a specific socket. Validate every connection before
+/// sending a request, including each step of a multi-process action.
+pub(crate) struct ManagerSocket<'a> {
+    pub path: &'a Path,
+    pub pid: i32,
+}
+
+impl ManagerSocket<'_> {
+    fn connect(&self, timeout: Duration) -> Result<UnixStream> {
+        let stream = connect(self.path, timeout)?;
+        let actual = peer_pid(&stream)?;
+        if actual != self.pid {
+            bail!(
+                "manager changed: expected socket peer PID {}, got {actual}",
+                self.pid
+            );
+        }
+        Ok(stream)
+    }
+
+    pub fn verify(&self) -> Result<()> {
+        self.connect(Duration::from_secs(2))?;
+        Ok(())
+    }
+
+    fn request(&self, body: &serde_json::Value, timeout: Duration) -> Result<String> {
+        exchange(self.connect(timeout)?, self.path, body, timeout)
+    }
+
+    pub fn control(&self, command: &str, names: &[String]) -> Result<String> {
+        let line = self.request(&control_body(command, names), Duration::from_secs(10))?;
+        parse_control(&line)
+    }
+
+    pub fn settle(&self) -> Result<Vec<ProcessInfo>> {
+        let line = self.request(&serde_json::json!({"command": "wait"}), SETTLE)?;
+        parse_control(&line)?;
+        let line = self.request(
+            &serde_json::json!({"command": "list"}),
+            Duration::from_millis(1500),
+        )?;
+        parse_list(&line)
+    }
+}
+
+fn peer_pid(stream: &UnixStream) -> Result<i32> {
+    use std::os::fd::AsRawFd;
+    #[cfg(target_os = "macos")]
+    let (level, option, mut peer) = (libc::SOL_LOCAL, libc::LOCAL_PEERPID, 0 as libc::pid_t);
+    #[cfg(target_os = "linux")]
+    let (level, option, mut peer) = (
+        libc::SOL_SOCKET,
+        libc::SO_PEERCRED,
+        libc::ucred {
+            pid: 0,
+            uid: 0,
+            gid: 0,
+        },
+    );
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = stream;
+        bail!("exact manager targeting is only supported on macOS and Linux")
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let mut len = std::mem::size_of_val(&peer) as libc::socklen_t;
+        // SAFETY: peer and len are initialized, writable, and sized for this getsockopt.
+        let rc = unsafe {
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                level,
+                option,
+                std::ptr::from_mut(&mut peer).cast(),
+                &mut len,
+            )
+        };
+        if rc != 0 {
+            return Err(std::io::Error::last_os_error()).context("read manager socket peer PID");
+        }
+        if len as usize != std::mem::size_of_val(&peer) {
+            bail!("unexpected manager socket credentials");
+        }
+        #[cfg(target_os = "linux")]
+        let peer = peer.pid;
+        Ok(peer)
+    }
 }
 
 pub fn parse_control(line: &str) -> Result<String> {

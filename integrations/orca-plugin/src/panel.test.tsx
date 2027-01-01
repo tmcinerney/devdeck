@@ -82,6 +82,46 @@ test('ignores an old snapshot when it arrives after a worktree switch', { timeou
   assert.ok(panel.find({ text: sibling.displayName }))
 })
 
+test('stopped, failed and never-started processes display ports but cannot open them', async () => {
+  const phases = ['ready', 'stopped', 'gave_up', 'not_started', 'exited']
+  panel = await mountPanel({
+    'devdeck.snapshot': { ...snapshot, stacks: [{
+      ...backend, processes: phases.map((phase, i) => ({
+        name: phase, phase, restart_count: 0, ports: [{ name: 'http', port: 8800 + i }],
+      })),
+    }] },
+  })
+  const ports = panel.findAll({ role: 'button', text: /88[0-9][0-9]/ })
+  assert.deepEqual(ports.map((port) => port.props.disabled), [false, true, true, true, true])
+  await panel.press({ role: 'button', text: /8800/ })
+  assert.equal(panel.host.callsOf('shell.openExternal').length, 1)
+})
+
+test('hung recovery names the identity and task execution confirms the selected name', async () => {
+  const actions: unknown[] = []
+  panel = await mountPanel({
+    'devdeck.snapshot': { ...snapshot, stacks: [{ ...backend, unresponsive: true, state: 'hung', pinned: true, processes: [] }, frontend] },
+    'devdeck.action': (input) => { actions.push(input); return { message: 'Requested.' } },
+  })
+  await panel.press({ text: 'Terminate manager' })
+  assert.ok(panel.find({ text: /SIGTERM to manager PID 42/ }))
+  assert.ok(panel.find({ text: /depend on this pinned stack/ }))
+  await panel.press({ text: 'Cancel' })
+  assert.deepEqual(actions, [])
+  await panel.press({ text: 'Terminate manager' })
+  await panel.press({ text: 'Confirm' })
+  await panel.press({ text: 'Run task…' })
+  await panel.type({ label: 'Task name' }, 'app:build')
+  await panel.press({ text: 'Run task' })
+  assert.equal(actions.length, 1)
+  await panel.press({ text: 'Confirm' })
+  assert.deepEqual(actions, [
+    { workspaceId, action: { kind: 'terminate', target: { root: backend.root, runtime: backend.runtime, pid: backend.pid } } },
+    { workspaceId, action: { kind: 'run', name: 'app:build', target: { root: frontend.root, runtime: null, pid: null } } },
+  ])
+  assert.deepEqual(panel.errors, [])
+})
+
 test('an unavailable workspace has no command controls', async () => {
   panel = await mountPanel({ 'devdeck.snapshot': { kind: 'unavailable', message: 'Local workspaces only.' } })
   assert.equal(panel.find({ type: 'EmptyState' })?.props.description, 'Local workspaces only.')

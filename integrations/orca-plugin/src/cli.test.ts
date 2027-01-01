@@ -17,6 +17,9 @@ if [ "$#" -eq 3 ] && [ "$1" = ls ] && [ "$2" = --all ] && [ "$3" = --json ]; the
   printf '%s' '${JSON.stringify([cliRow])}'
 elif [ "$1" = stop ]; then
   printf '%s\\n' "$@"
+elif [ "$1" = stack-action ]; then
+  printf '%s\\n' "error: unrecognized subcommand 'stack-action'" >&2
+  exit 2
 else
   printf '%s\\n' 'Fixture manager did not answer.' >&2
   exit 2
@@ -27,6 +30,7 @@ fi
     const args = ['stop', '--stack=/some path', '--', `--all; echo bad 'name' \\`]
     assert.deepEqual((await client.run(args, 1000)).trimEnd().split('\n'), args)
     await assert.rejects(client.run(['down'], 1000), /Fixture manager did not answer/)
+    await assert.rejects(client.run(['stack-action', 'down'], 1000), /newer devdeck with the stack-action command/)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

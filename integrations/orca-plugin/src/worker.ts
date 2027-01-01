@@ -2,9 +2,13 @@ import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative, sep } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { connect, terminalCommand, type Client, type CliStack } from './cli'
-import { actionArgs, matches, type Snapshot, type StackState } from './protocol'
+import { actionArgs, matches, type Action, type Snapshot, type StackState } from './protocol'
 
 const PANEL = 'stacks'
+const TERMINAL_TITLES: Partial<Record<Action['kind'], string>> = {
+  dashboard: 'Devdeck', attach: 'Devdeck', logs: 'Devdeck logs',
+  wait: 'Devdeck wait', tasks: 'Devdeck tasks', run: 'Devdeck task',
+}
 
 type Workspace = { kind: 'local'; path: string; name: string; worktree: boolean }
   | Extract<Snapshot, { kind: 'unavailable' }>
@@ -22,9 +26,17 @@ async function scopedStacks(stacks: CliStack[], workspace: string, worktree: boo
     if (!root) continue
     const folder = relative(workspace, root)
     if (folder === '..' || folder.startsWith(`..${sep}`) || isAbsolute(folder)) continue
-    if (worktree && stack.worktree !== null && await canonical(stack.worktree) !== workspace) continue
-    const { id, runtime, pid, state, live, unresponsive, pinned, profile, processes, error } = stack
-    result.push({ id, root, folder, runtime, pid, state, live, unresponsive, pinned, profile, processes, error })
+    if (stack.worktree !== null) {
+      const gitRoot = await canonical(stack.worktree)
+      if (!gitRoot) continue
+      const intoWorkspace = relative(gitRoot, workspace)
+      // A plain Orca folder may sit inside a checkout, but it does not own a
+      // different checkout nested under it (including a linked Git worktree).
+      if (worktree ? gitRoot !== workspace
+        : intoWorkspace === '..' || intoWorkspace.startsWith(`..${sep}`) || isAbsolute(intoWorkspace)) continue
+    }
+    const { id, pid, state, live, unresponsive, pinned, profile, processes, error } = stack
+    result.push({ id, root, folder, runtime: live ? stack.runtime : null, pid, state, live, unresponsive, pinned, profile, processes, error })
   }
   return result.sort((a, b) => a.folder.localeCompare(b.folder) || a.id.localeCompare(b.id))
 }
@@ -81,10 +93,11 @@ export function makeWorker(openClient: (configured: unknown) => Promise<Client>)
         // Recheck after discovery; a worktree change during confirmation or discovery
         // must not dispatch a command. Already dispatched commands keep their target.
         await assertFocused(workspaceId, signal)
-        if (action.kind === 'dashboard' || action.kind === 'logs' || action.kind === 'attach') {
+        const title = TERMINAL_TITLES[action.kind]
+        if (title) {
           await orca.host.call('terminal.create', {
             workspaceId,
-            title: action.kind === 'logs' ? 'Devdeck logs' : 'Devdeck',
+            title,
             command: terminalCommand([client.executable, ...args]),
           })
           return { message: 'Opened a terminal in this workspace.' }

@@ -307,6 +307,10 @@ pub fn dry_run(mut stacks: Vec<String>, flag: Option<String>, args: &[&str]) -> 
 /// `devdeck tasks`.
 pub fn list_cmd(stack: Option<&str>, all: bool, refresh: bool, json: bool) -> Result<()> {
     let s = folder(stack)?;
+    list_on(&s, all, refresh, json)
+}
+
+pub(crate) fn list_on(s: &Stack, all: bool, refresh: bool, json: bool) -> Result<()> {
     let id = s.id();
     let mut tasks = tasks(&s.root, s.binding.as_ref(), refresh)?;
     if !all {
@@ -332,17 +336,22 @@ pub fn list_cmd(stack: Option<&str>, all: bool, refresh: bool, json: bool) -> Re
 /// exit status kept.
 pub fn run_cmd(stack: Option<&str>, task: &str, dry_run: bool) -> Result<()> {
     let s = folder(stack)?;
-    let (root, id) = (s.root.clone(), s.id());
-    let argv = run_argv(&crate::groups::launch_prefix(&s), task);
+    run_on(&s, task, dry_run)
+}
+
+pub(crate) fn run_on(s: &Stack, task: &str, dry_run: bool) -> Result<()> {
+    let root = &s.root;
+    let id = s.id();
+    let argv = run_argv(&crate::groups::launch_prefix(s), task);
     if dry_run {
-        println!("{}", shell_line(&root, &argv));
+        println!("{}", shell_line(root, &argv));
         return Ok(());
     }
     eprintln!("devdeck: {id}: {}", argv.join(" "));
     let started = Instant::now();
     let status = Command::new(&argv[0])
         .args(&argv[1..])
-        .current_dir(&root)
+        .current_dir(root)
         .status()
         .map_err(|e| crate::actions::spawn_error(e, argv[0].as_ref()))
         .with_context(|| format!("in {}", root.display()))?;

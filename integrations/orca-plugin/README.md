@@ -8,8 +8,14 @@ left sidebar.
 
 ## Install
 
-Use Orca 1.4.328 or later on macOS or Linux, with devdeck 0.6.2 or later installed
-on the same host. From a checkout of this repository:
+Use Orca 1.4.328 or later on macOS or Linux, with devdeck installed on the same
+host. Stack controls, Wait and Tasks need a devdeck build that provides
+`devdeck stack-action --help`. Released 0.6.2 can still show state but does not
+provide this command. Until a release includes it, build devdeck from this
+checkout and point **Devdeck executable** to the built binary. The plugin never
+falls back to unguarded mutations on an older binary.
+
+From a checkout of this repository:
 
 ```sh
 orca plugin inspect ./integrations/orca-plugin --json
@@ -29,24 +35,36 @@ devdeck rather than adding a shell command to the plugin.
 - Start a stopped stack, start/stop/restart a process, restart every previously
   started process, or shut down a stack. Each mutation requires confirmation
   naming the target and folder. A pinned stack also warns about shared use.
-- Open live stack or process **Logs**, or use **Attach** for devenv's stack view.
-  Both open a new terminal tab in the active workspace. **Dashboard** opens the
-  full devdeck TUI there for machine-wide views, tasks and the remaining actions.
+- **Wait**, **Tasks**, and **Run task…** open a terminal tab for the selected
+  stack. Wait reports readiness; Tasks lists declared tasks; Run task asks for
+  the exact task name and confirmation before running it.
+- **Logs** and **Attach** open the selected stack's output or devenv's stack
+  view in its workspace. **Dashboard** opens the machine-wide devdeck TUI.
 - Port buttons open localhost in the desktop browser. A port is a binding, not a
-  health check. **Refresh stacks** refreshes immediately; otherwise the open
+  health check. Buttons for stopped, never-started, exited and failed processes
+  are disabled. **Refresh stacks** refreshes immediately; otherwise the open
   panel refreshes every five seconds.
 
 The panel only shows stacks found by `devdeck ls --all --json`, including stopped
 stacks known to `devenv allow` or related running worktrees. It doesn't scan for
-undeclared folders or look up stacks in SSH, remote or WSL workspaces. Hung
-managers are read-only here. Shut down and Attach are unavailable when devdeck
-reports multiple managers sharing one folder; process actions still address the
-specific manager. Other worktrees' stacks aren't shown or controlled here.
+undeclared folders or look up stacks in SSH, remote or WSL workspaces. A folder
+workspace does not absorb nested Git checkouts or linked worktrees. Attach is
+unavailable when multiple managers share a folder; exact process actions and
+shutdown can still target the selected manager.
+
+**Shut down** and **Terminate manager** send only SIGTERM to the confirmed
+manager, not to other stacks, with no forced kill or automatic retry. Terminate
+is available only for a hung manager. If devdeck can't verify the runtime,
+PID and socket peer, it refuses the action. Refresh to see the outcome rather
+than treating a signal receipt as proof the stack exited. For a stopped stack,
+**Start stack** refuses if discovery now finds a manager. Startup itself is
+delegated to `devenv up -d`, which may use a manager started concurrently in
+that same folder.
 
 ## Access and development
 
 The trusted worker runs devdeck as the local user, without a shell for discovery
-and mutations. It doesn't connect to devenv sockets itself. Orca grants
+and direct stack controls. It doesn't connect to devenv sockets itself. Orca grants
 `workspace:read` for active workspace identity, `settings:own` for the optional
 executable path, and `terminal:send` for opening terminal tabs with a command;
 no typing into existing terminals, settings writes, or secret APIs are used.

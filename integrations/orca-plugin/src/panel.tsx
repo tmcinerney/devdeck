@@ -1,11 +1,11 @@
 import {
   atom, Badge, Box, Button, Callout, Card, EmptyState, Heading, host, IconButton,
-  on, plugin, read, Row, set, shell, Spinner, Stack, Text, type PanelContext,
+  Input, on, plugin, read, Row, set, shell, Spinner, Stack, Text, type PanelContext,
 } from 'orca'
-import { isOff, reachable, type Action, type Process, type Snapshot, type StackAction, type StackState } from './protocol'
+import { isOff, matches, reachable, type Action, type Process, type Snapshot, type StackAction, type StackState } from './protocol'
 
 type Notice = { text: string; error: boolean }
-type Confirmation = { action: Action; label: string; stack: StackState; process?: string }
+type Confirmation = { action: Action; label: string; stack: StackState; name?: string }
 type Scope = { id: string; refresh?: AbortController; action?: AbortController }
 
 const snapshot = atom<Snapshot | null>(null)
@@ -13,6 +13,7 @@ const active = atom<Scope | null>(null)
 const notice = atom<Notice | null>(null)
 const loadError = atom<string | null>(null)
 const confirmation = atom<Confirmation | null>(null)
+const taskDraft = atom<{ stack: StackState; value: string } | null>(null)
 const busy = atom(false)
 
 async function refresh(scope: Scope) {
@@ -28,6 +29,7 @@ async function refresh(scope: Scope) {
     if (read(active) !== scope || controller.signal.aborted) return
     set(snapshot, null)
     set(confirmation, null)
+    set(taskDraft, null)
     set(loadError, error instanceof Error ? error.message : String(error))
   } finally {
     if (scope.refresh === controller) scope.refresh = undefined
@@ -46,6 +48,7 @@ export function setup(ctx: PanelContext) {
     set(active, scope)
     set(snapshot, null)
     set(confirmation, null)
+    set(taskDraft, null)
     set(loadError, null)
     set(notice, null)
     set(busy, false)
@@ -99,16 +102,17 @@ async function run(scope: Scope, action: Action) {
   }
 }
 
-function actionButton(scope: Scope, stack: StackState, kind: StackAction, label: string, process?: string) {
+function selectAction(scope: Scope, stack: StackState, kind: StackAction, label: string, name?: string) {
+  if (read(active) !== scope || scope.action || read(confirmation) || read(snapshot)?.kind !== 'local') return
   const { root, runtime, pid } = stack
-  const action = { kind, target: { root, runtime, pid }, ...(process === undefined ? {} : { process }) }
-  const confirm = kind !== 'attach' && kind !== 'logs'
+  const action = { kind, target: { root, runtime, pid }, ...(name === undefined ? {} : { name }) }
+  if (kind === 'attach' || kind === 'logs' || kind === 'wait' || kind === 'tasks') return run(scope, action)
+  set(confirmation, { action, label, stack, name })
+}
+
+function actionButton(scope: Scope, stack: StackState, kind: StackAction, label: string, name?: string) {
   return <Button size="xs" variant="outline" disabled={read(busy) || read(confirmation) !== null}
-    tooltip={`${label} ${process ?? stack.id}`} onPress={() => {
-      if (read(active) !== scope || scope.action || read(confirmation) || read(snapshot)?.kind !== 'local') return
-      if (confirm) set(confirmation, { action, label, stack, process })
-      else return run(scope, action)
-    }}>{label}</Button>
+    tooltip={`${label} ${name ?? stack.id}`} onPress={() => selectAction(scope, stack, kind, label, name)}>{label}</Button>
 }
 
 function processRow(scope: Scope, stack: StackState, process: Process) {
@@ -122,9 +126,15 @@ function processRow(scope: Scope, stack: StackState, process: Process) {
       {restart_count > 0 && <Text size="xs" muted>↻ {restart_count} restarts</Text>}
     </Row>
     {ports.length > 0 && <Row gap="xs" wrap>{ports.map(({ name: portName, port }) =>
-      <Button key={`${portName}:${port}`} size="xs" variant="ghost" disabled={port === 0} tooltip={`Open ${portName} port ${port}`}
+      <Button key={`${portName}:${port}`} size="xs" variant="ghost"
+        disabled={!reachable(stack) || isOff(phase) || port === 0} tooltip={`Open ${portName} port ${port}`}
         onPress={async () => {
-          if (read(active) !== scope) return
+          if (read(active) !== scope || port === 0) return
+          const latest = read(snapshot)
+          const current = latest?.kind === 'local' && latest.stacks.find((entry) => matches(entry, stack))
+          if (!current || !reachable(current) || !current.processes.some((p) =>
+            p.name === name && !isOff(p.phase) && p.ports.some((b) => b.port === port && b.name === portName)
+          )) return
           try {
             await shell.openExternal(`${portName.toLowerCase() === 'https' ? 'https' : 'http'}://localhost:${port}`)
           } catch (error) {
@@ -142,6 +152,10 @@ function processRow(scope: Scope, stack: StackState, process: Process) {
 
 function stackCard(scope: Scope, stack: StackState) {
   const responsive = reachable(stack)
+  const draft = read(taskDraft)
+  const choosingTask = draft !== null && matches(draft.stack, stack)
+  const locked = read(busy) || read(confirmation) !== null
+  const taskName = choosingTask ? draft.value.trim() : ''
   const tone = stack.unresponsive || stack.processes.some((p) => p.phase === 'gave_up') ? 'danger'
     : responsive && stack.processes.some((p) => p.phase === 'ready') ? 'success' : 'neutral'
   return <Card key={stack.runtime ?? stack.root} title={stack.id} description={stack.folder || 'Workspace root'}>
@@ -154,10 +168,25 @@ function stackCard(scope: Scope, stack: StackState) {
       <Row gap="xs" wrap>
         {!stack.live && actionButton(scope, stack, 'up', 'Start stack')}
         {responsive && stack.processes.some((p) => p.phase !== 'not_started') && actionButton(scope, stack, 'restart-all', 'Restart all')}
-        {responsive && stack.profile === null && actionButton(scope, stack, 'down', 'Shut down')}
+        {responsive && actionButton(scope, stack, 'down', 'Shut down')}
+        {stack.live && stack.unresponsive && stack.runtime !== null && stack.pid !== null &&
+          actionButton(scope, stack, 'terminate', 'Terminate manager')}
         {responsive && stack.profile === null && actionButton(scope, stack, 'attach', 'Attach')}
         {responsive && stack.processes.length > 0 && actionButton(scope, stack, 'logs', 'Stack logs')}
+        {responsive && actionButton(scope, stack, 'wait', 'Wait')}
+        {(!stack.live || responsive) && actionButton(scope, stack, 'tasks', 'Tasks')}
+        {(!stack.live || responsive) && !choosingTask && <Button size="xs" variant="outline" disabled={locked}
+          onPress={() => set(taskDraft, { stack, value: '' })}>Run task…</Button>}
       </Row>
+      {(!stack.live || responsive) && choosingTask && <Stack gap="xs">
+        <Input label="Task name" placeholder="app:build" maxLength={256} disabled={locked} value={draft.value}
+          onChange={(value) => set(taskDraft, { stack, value })} />
+        <Row gap="xs" wrap>
+          <Button size="xs" disabled={locked || !taskName || taskName.startsWith('-')}
+            onPress={() => selectAction(scope, stack, 'run', 'Run task', taskName)}>Run task</Button>
+          <Button size="xs" variant="outline" onPress={() => set(taskDraft, null)}>Close task input</Button>
+        </Row>
+      </Stack>}
       {stack.processes.map((process) => processRow(scope, stack, process))}
     </Stack>
   </Card>
@@ -184,11 +213,12 @@ export default function Panel() {
           <Button size="xs" icon="terminal" variant="outline" disabled={read(busy) || prompt !== null}
             onPress={() => run(scope, { kind: 'dashboard' })}>Dashboard</Button>
         </Row>
-        {prompt && <Callout title={`${prompt.label}${prompt.process === undefined ? '' : ` ${prompt.process}`}?`} tone="warning">
+        {prompt && <Callout title={`${prompt.label}${prompt.name === undefined ? '' : ` ${prompt.name}`}?`} tone="warning">
           <Stack gap="xs">
             <Text>{prompt.stack.id} · {prompt.stack.root}</Text>
             {prompt.stack.pinned && <Text>Other worktrees may depend on this pinned stack.</Text>}
-            {prompt.action.kind === 'down' && <Text>This stops the stack’s processes and manager.</Text>}
+            {(prompt.action.kind === 'down' || prompt.action.kind === 'terminate') &&
+              <Text>Sends SIGTERM to manager PID {prompt.stack.pid} at {prompt.stack.runtime}. Its processes stop with it. No forced kill.</Text>}
             <Row gap="xs" wrap>
               <Button size="sm" tone="warning" onPress={() => run(scope, prompt.action)}>Confirm</Button>
               <Button size="sm" variant="outline" onPress={() => set(confirmation, null)}>Cancel</Button>

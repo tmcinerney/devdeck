@@ -76,6 +76,9 @@ async function execute(executable: string, args: string[], timeout: number, env:
     const failure = error as { killed?: boolean; stderr?: string; code?: string | number; name?: string }
     if (failure.killed) throw new Error(`devdeck ${args[0]} timed out; check the stack before retrying.`)
     const detail = failure.stderr?.trim().slice(-1200)
+    if (args[0] === 'stack-action' && detail?.includes("unrecognized subcommand 'stack-action'")) {
+      throw new Error('This action needs a newer devdeck with the stack-action command. Set Devdeck executable to that binary in Orca.')
+    }
     throw new Error(detail || `devdeck ${args[0]} did not complete (${failure.code ?? failure.name}).`)
   }
 }
@@ -88,7 +91,8 @@ export function parseStacks(stdout: string): CliStack[] {
   try {
     const stacks = JSON.parse(stdout) as CliStack[]
     if (Array.isArray(stacks) && stacks.every((s) => s && typeof s.id === 'string' && typeof s.state === 'string'
-      && absolute(s.root) && (s.worktree === null || absolute(s.worktree)) && (s.runtime === null || absolute(s.runtime))
+      && absolute(s.root) && (s.worktree === null || absolute(s.worktree))
+      && (s.live ? absolute(s.runtime) : textOrNull(s.runtime))
       && (s.pid === null || (count(s.pid) && s.pid > 0)) && textOrNull(s.profile) && textOrNull(s.error)
       && [s.live, s.unresponsive, s.orphan, s.pinned].every((flag) => typeof flag === 'boolean')
       && Array.isArray(s.processes) && s.processes.every((p) => p && typeof p.name === 'string' && typeof p.phase === 'string'

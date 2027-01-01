@@ -23,11 +23,12 @@ export type Snapshot =
   | { kind: 'local'; workspace: string; stacks: StackState[] }
   | { kind: 'unavailable'; message: string }
 
-export type StackAction = 'up' | 'down' | 'start' | 'stop' | 'restart' | 'restart-all' | 'logs' | 'attach'
+export type StackAction = 'up' | 'down' | 'terminate' | 'start' | 'stop' | 'restart' | 'restart-all'
+  | 'logs' | 'attach' | 'wait' | 'tasks' | 'run'
 
-export type Action = { kind: 'dashboard' } | { kind: StackAction; target: Target; process?: string }
+export type Action = { kind: 'dashboard' } | { kind: StackAction; target: Target; name?: string }
 
-export const reachable = (stack: StackState) => stack.live && !stack.unresponsive && stack.runtime !== null
+export const reachable = (stack: StackState) => stack.live && !stack.unresponsive && stack.runtime !== null && stack.pid !== null
 export const isOff = (phase: string) => ['stopped', 'not_started', 'exited', 'gave_up'].includes(phase)
 
 // Use the concrete folder and manager identity, never the display ID or a partial name.
@@ -36,32 +37,40 @@ export function matches(stack: Target, target: Target): boolean {
 }
 
 export function actionArgs(action: Exclude<Action, { kind: 'dashboard' }>, stack: StackState): string[] {
-  const process = stack.processes.find((entry) => entry.name === action.process)
-  if (action.kind === 'up' && !stack.live) return ['up', `--stack=${stack.root}`]
+  const process = stack.processes.find((entry) => entry.name === action.name)
+  const exact = ['stack-action', action.kind, `--root=${stack.root}`]
+  const manager = stack.live && stack.runtime !== null && stack.pid !== null
+  if (manager) exact.push(`--runtime=${stack.runtime}`, `--pid=${stack.pid}`)
+  if (action.kind === 'up' && !stack.live) return exact
+  if (action.kind === 'terminate' && manager && stack.unresponsive) return exact
+  if (!stack.live || reachable(stack)) {
+    if (action.kind === 'tasks') return exact
+    if (action.kind === 'run' && action.name && !action.name.startsWith('-')) return [...exact, '--', action.name]
+  }
   if (stack.runtime !== null && reachable(stack)) {
     const runtime = `--stack=${stack.runtime}`
     switch (action.kind) {
       case 'down':
-        if (stack.profile === null) return ['down', runtime]
-        break
+      case 'wait':
+        return exact
       case 'attach':
         if (stack.profile === null) return ['attach', '--', stack.runtime]
         break
       case 'logs':
-        if (action.process === undefined) return ['logs', runtime, '--follow']
+        if (action.name === undefined) return ['logs', runtime, '--follow']
         if (process) return ['logs', runtime, '--follow', '--', process.name]
         break
       case 'restart-all':
-        if (stack.processes.some((p) => p.phase !== 'not_started')) return ['restart', runtime, '--all']
+        if (stack.processes.some((p) => p.phase !== 'not_started')) return exact
         break
       case 'start':
-        if (process && isOff(process.phase)) return ['start', runtime, '--', process.name]
+        if (process && isOff(process.phase)) return [...exact, '--', process.name]
         break
       case 'stop':
-        if (process && !isOff(process.phase)) return ['stop', runtime, '--', process.name]
+        if (process && !isOff(process.phase)) return [...exact, '--', process.name]
         break
       case 'restart':
-        if (process && process.phase !== 'not_started') return ['restart', runtime, '--', process.name]
+        if (process && process.phase !== 'not_started') return [...exact, '--', process.name]
         break
     }
   }
