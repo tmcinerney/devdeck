@@ -42,14 +42,29 @@ impl Tmux {
 
     /// Wait until the screen shows `text`, or fail with what it shows instead.
     fn wait_for(&self, text: &str) -> String {
+        self.wait_until(text, || {
+            let screen = self.screen();
+            screen.contains(text).then_some(screen)
+        })
+    }
+
+    fn wait_for_flag(&self, name: &str, value: &str) {
+        self.wait_until(&format!("{name}={value}"), || {
+            (self.flag(name) == value).then_some(())
+        });
+    }
+
+    fn wait_until<T>(&self, label: &str, mut observe: impl FnMut() -> Option<T>) -> T {
         let until = Instant::now() + Duration::from_secs(15);
         loop {
-            let screen = self.screen();
-            if screen.contains(text) {
-                return screen;
+            if let Some(value) = observe() {
+                return value;
             }
             if Instant::now() > until {
-                panic!("timed out waiting for {text:?}; the screen shows:\n{screen}");
+                panic!(
+                    "timed out waiting for {label:?}; the screen shows:\n{}",
+                    self.screen()
+                );
             }
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -150,6 +165,9 @@ fn start_fixture(name: &str, args: &str, prepare: impl FnOnce(&Path, &Path)) -> 
         format!(
             "#!/bin/sh\n\
              echo \"$*\" >> '{calls}'\n\
+             if [ \"$1\" = version ]; then\n\
+               echo 'devenv {version}'; exit 0\n\
+             fi\n\
              if [ \"$1 $2\" = 'processes attach' ]; then\n\
                echo FAKE-ATTACH-OPEN\n\
                trap 'echo FAKE-ATTACH-CLOSED; exit 130' INT\n\
@@ -166,7 +184,8 @@ fn start_fixture(name: &str, args: &str, prepare: impl FnOnce(&Path, &Path)) -> 
                trap 'echo FAKE-SHELL-INT' INT\n\
                while :; do read line || continue; [ \"$line\" = exit ] && exit 0; done\n\
              fi\n",
-            calls = calls.display()
+            calls = calls.display(),
+            version = devdeck::protocol::SUPPORTED_DEVENV,
         ),
     )
     .unwrap();
@@ -311,10 +330,13 @@ fn service_urls_only_handoff_on_explicit_keyboard_or_mouse_open() {
             .status
             .success()
     );
+    t.wait_for("○ shop stopped");
     t.wait_for("u URLs");
     assert!(!calls.exists(), "discovery opened a URL");
+    // Startup status can replace the short-lived toggle message before we capture it.
+    t.wait_for_flag("mouse_any_flag", "1");
     t.keys(&["m"]);
-    t.wait_for("mouse off");
+    t.wait_for_flag("mouse_any_flag", "0");
     t.keys(&["u", "Down", "Enter"]);
     let screen = t.wait_for("▸ Sign-in");
     assert!(
@@ -333,13 +355,14 @@ fn service_urls_only_handoff_on_explicit_keyboard_or_mouse_open() {
     t.keys(&["Escape"]);
     t.wait_for("q quit");
     t.keys(&["m"]);
-    t.wait_for("mouse on");
+    t.wait_for_flag("mouse_any_flag", "1");
 
     assert!(
         t.cmd(&["resize-window", "-t", "e2e", "-x", "120", "-y", "32"])
             .status
             .success()
     );
+    t.wait_for("┌ Stacks");
     click("u URLs");
     click("https://login.example.test/sign-in");
     t.wait_for("▸ Sign-in");
