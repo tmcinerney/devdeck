@@ -148,7 +148,7 @@ pub fn reload() -> Option<String> {
     err
 }
 
-fn load_or_defaults() -> (Config, Option<String>) {
+pub(crate) fn load_or_defaults() -> (Config, Option<String>) {
     // Tests run with the defaults, never this machine's config file or DEVDECK_* settings.
     if cfg!(test) {
         let none = |_: &str| None;

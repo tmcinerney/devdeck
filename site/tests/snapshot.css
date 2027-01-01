@@ -1,0 +1,10 @@
+/* Keep the list's real margins, including margin collapse with its first item.
+   Only the already masked list takes on the geometry of a one-line release. */
+#changes ul > li:first-child {
+  height: 1lh;
+  overflow: clip;
+}
+
+#changes ul > li + li {
+  display: none;
+}

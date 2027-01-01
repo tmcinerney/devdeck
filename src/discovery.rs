@@ -243,13 +243,36 @@ pub enum Health {
 
 pub fn discover() -> Vec<Stack> {
     let cfg = crate::config::get();
+    discover_config(&cfg, Some(PROBE_DEADLINE), None)
+}
+
+/// Use the same discovery inputs as command dispatch, with short budgets for
+/// the subprocesses and sockets. Stack ID completion never probes sockets.
+pub(crate) fn discover_for_completion(processes: bool) -> Vec<Stack> {
+    const BUDGET: Duration = Duration::from_millis(100);
+    let (cfg, _) = crate::config::load_or_defaults();
+    discover_config(&cfg, processes.then_some(BUDGET), Some(BUDGET))
+}
+
+fn discover_config(
+    cfg: &crate::config::Config,
+    probe_deadline: Option<Duration>,
+    worktree_budget: Option<Duration>,
+) -> Vec<Stack> {
     let bases: Vec<&Path> = cfg.runtime_dirs.iter().map(PathBuf::as_path).collect();
     let bindings = if cfg.available {
         crate::trust::bindings()
     } else {
         Vec::new()
     };
-    discover_in_all(&bases, &cfg.pins, cfg.worktrees, &bindings)
+    discover_with(
+        &bases,
+        &cfg.pins,
+        cfg.worktrees,
+        &bindings,
+        probe_deadline,
+        worktree_budget,
+    )
 }
 
 /// Discovery in one folder for tests. It never looks for stopped worktrees: those come
@@ -280,6 +303,17 @@ pub fn discover_in_all(
     worktrees: bool,
     bindings: &[crate::trust::Binding],
 ) -> Vec<Stack> {
+    discover_with(bases, pins, worktrees, bindings, Some(PROBE_DEADLINE), None)
+}
+
+fn discover_with(
+    bases: &[&Path],
+    pins: &[PathBuf],
+    worktrees: bool,
+    bindings: &[crate::trust::Binding],
+    probe_deadline: Option<Duration>,
+    worktree_budget: Option<Duration>,
+) -> Vec<Stack> {
     let mut by_key: BTreeMap<PathBuf, Stack> = BTreeMap::new();
 
     // Identify live managers synchronously (cheap), then ask their sockets in parallel
@@ -298,18 +332,20 @@ pub fn discover_in_all(
             let Some(stack) = identify(&runtime) else {
                 continue;
             };
-            let socket = stack.socket().expect("identified stacks have a runtime");
-            let tx = tx.clone();
-            let key = runtime.clone();
-            thread::spawn(move || {
-                let _ = tx.send((key, protocol::list(&socket)));
-            });
-            asked += 1;
+            if probe_deadline.is_some() {
+                let socket = stack.socket().expect("identified stacks have a runtime");
+                let tx = tx.clone();
+                let key = runtime.clone();
+                thread::spawn(move || {
+                    let _ = tx.send((key, protocol::list(&socket)));
+                });
+                asked += 1;
+            }
             by_key.insert(runtime, stack);
         }
     }
     drop(tx);
-    let until = Instant::now() + PROBE_DEADLINE;
+    let until = Instant::now() + probe_deadline.unwrap_or_default();
     for _ in 0..asked {
         let Some(left) = until.checked_duration_since(Instant::now()) else {
             break;
@@ -330,10 +366,13 @@ pub fn discover_in_all(
         }
     }
     for stack in by_key.values_mut() {
-        if stack.unresponsive && stack.error.is_none() {
+        if stack.unresponsive
+            && stack.error.is_none()
+            && let Some(deadline) = probe_deadline
+        {
             stack.error = Some(format!(
                 "manager is running but didn't answer within {}s",
-                PROBE_DEADLINE.as_secs()
+                deadline.as_secs_f32()
             ));
         }
     }
@@ -354,8 +393,10 @@ pub fn discover_in_all(
     }
 
     add_bound(&mut by_key, bindings);
-    if worktrees {
-        add_stopped_worktrees(&mut by_key);
+    if worktrees && !add_stopped_worktrees(&mut by_key, worktree_budget.map(|d| Instant::now() + d))
+    {
+        // Don't suggest IDs from an incomplete set; an unseen sibling can change them.
+        return Vec::new();
     }
 
     let mut stacks: Vec<Stack> = by_key.into_values().collect();
@@ -421,7 +462,7 @@ fn add_bound(by_key: &mut BTreeMap<PathBuf, Stack>, bindings: &[crate::trust::Bi
 
 /// Other worktrees of the repos that have a running stack, at the same subfolder, that
 /// have a devenv.nix but no running stack: listed as stopped so `S` can bring one up.
-fn add_stopped_worktrees(by_key: &mut BTreeMap<PathBuf, Stack>) {
+fn add_stopped_worktrees(by_key: &mut BTreeMap<PathBuf, Stack>, deadline: Option<Instant>) -> bool {
     let mut seen_repos = std::collections::BTreeSet::new();
     let mut candidates: Vec<PathBuf> = Vec::new();
     for s in by_key.values().filter(|s| s.live && !s.orphan) {
@@ -438,8 +479,10 @@ fn add_stopped_worktrees(by_key: &mut BTreeMap<PathBuf, Stack>) {
         if !seen_repos.insert((repo, rel.clone())) {
             continue;
         }
-        let Some(text) = worktree_list(wt) else {
-            continue;
+        let text = match worktree_list(wt, deadline) {
+            Ok(Some(text)) => text,
+            Ok(None) => continue,
+            Err(WorktreeTimeout) => return false,
         };
         for path in worktree_paths(&text) {
             candidates.push(path.join(&rel));
@@ -454,6 +497,7 @@ fn add_stopped_worktrees(by_key: &mut BTreeMap<PathBuf, Stack>) {
         stack.dormant = true;
         by_key.insert(root, stack);
     }
+    true
 }
 
 fn worktree_paths(porcelain: &str) -> Vec<PathBuf> {
@@ -640,29 +684,78 @@ fn common_git_dir(worktree: &Path) -> Option<PathBuf> {
 
 /// `git worktree list --porcelain` per repository, kept for a few discovery passes:
 /// worktrees come and go far less often than the dashboard refreshes.
-fn worktree_list(worktree: &Path) -> Option<String> {
+fn worktree_list(
+    worktree: &Path,
+    deadline: Option<Instant>,
+) -> Result<Option<String>, WorktreeTimeout> {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
     const KEEP: Duration = Duration::from_secs(10);
     static CACHE: Mutex<BTreeMap<PathBuf, (Instant, String)>> = Mutex::new(BTreeMap::new());
-    let repo = common_git_dir(worktree)?;
-    if let Some((at, text)) = CACHE.lock().ok()?.get(&repo)
+    let Some(repo) = common_git_dir(worktree) else {
+        return Ok(None);
+    };
+    if let Ok(cache) = CACHE.lock()
+        && let Some((at, text)) = cache.get(&repo)
         && at.elapsed() < KEEP
     {
-        return Some(text.clone());
+        return Ok(Some(text.clone()));
     }
-    let out = std::process::Command::new("git")
-        .args(["worktree", "list", "--porcelain"])
+    let mut git = std::process::Command::new("git");
+    git.args(["worktree", "list", "--porcelain"])
         .current_dir(worktree)
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    CACHE
-        .lock()
-        .ok()?
-        .insert(repo, (Instant::now(), text.clone()));
-    Some(text)
+        .stderr(std::process::Stdio::null());
+    let bytes = match deadline {
+        Some(deadline) => worktree_output(git, deadline)?,
+        None => git.output().ok().map(|out| out.stdout),
+    };
+    let Some(bytes) = bytes else { return Ok(None) };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    if let Ok(mut cache) = CACHE.lock() {
+        cache.insert(repo, (Instant::now(), text.clone()));
+    }
+    Ok(Some(text))
+}
+
+struct WorktreeTimeout;
+
+fn worktree_output(
+    mut git: std::process::Command,
+    deadline: Instant,
+) -> Result<Option<Vec<u8>>, WorktreeTimeout> {
+    use std::io::Read;
+    use std::process::Stdio;
+
+    if Instant::now() >= deadline {
+        return Err(WorktreeTimeout);
+    }
+    let Ok(mut child) = git.stdin(Stdio::null()).stdout(Stdio::piped()).spawn() else {
+        return Ok(None);
+    };
+    let mut pipe = child.stdout.take().expect("stdout is piped");
+    let (tx, rx) = mpsc::channel();
+    // Drain the pipe while git runs; waiting first can block on a full pipe.
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let result = pipe.read_to_end(&mut bytes).ok().map(|_| bytes);
+        let _ = tx.send(result);
+    });
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => {
+                return rx
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .map_err(|_| WorktreeTimeout);
+            }
+            Ok(Some(_)) => return Ok(None),
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(2)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(WorktreeTimeout);
+            }
+        }
+    }
 }
 
 /// The branch a checkout or linked worktree has checked out, read from its HEAD file.

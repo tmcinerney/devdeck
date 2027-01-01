@@ -7,7 +7,7 @@ use clap::{CommandFactory, Parser};
 
 use devdeck::actions::{self, Action};
 use devdeck::args::{Cli, Cmd};
-use devdeck::{alerts, cli, config, jump, launcher, ports, skill, ui, worktrees};
+use devdeck::{alerts, cli, completion, config, jump, launcher, ports, skill, ui, worktrees};
 
 fn main() -> ExitCode {
     quiet_on_closed_pipe();
@@ -51,6 +51,10 @@ fn quiet_on_closed_pipe() {
 }
 
 fn run() -> Result<()> {
+    if completion::complete() {
+        return Ok(());
+    }
+
     let cli = Cli::parse();
     match cli.command.unwrap_or(Cmd::Ui) {
         Cmd::Ui => dashboard(),
@@ -171,15 +175,7 @@ fn run() -> Result<()> {
             json,
         } => alerts::watch(stack.stack.as_deref(), notify, json),
         Cmd::Events { stack, json } => cli::events(stack.stack.as_deref(), json),
-        Cmd::Completions { shell } => {
-            clap_complete::generate(
-                shell,
-                &mut Cli::command(),
-                "devdeck",
-                &mut std::io::stdout(),
-            );
-            Ok(())
-        }
+        Cmd::Completions { shell } => Ok(completion::generate(shell)?),
         Cmd::Config { init: true, .. } => config::init(),
         Cmd::Config {
             check: Some(file), ..
