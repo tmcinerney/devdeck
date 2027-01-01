@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { constants } from 'node:fs'
 import { access, stat } from 'node:fs/promises'
 import { homedir, userInfo } from 'node:os'
@@ -22,6 +22,7 @@ export type CliStack = Target & {
 export type Client = {
   executable: string
   list: (signal?: AbortSignal) => Promise<CliStack[]>
+  stream: (receive: (stacks: CliStack[]) => void, signal: AbortSignal) => Promise<'unsupported'>
   run: (args: string[], timeout: number) => Promise<string>
 }
 
@@ -62,15 +63,17 @@ export async function connect(configured: unknown): Promise<Client> {
   return {
     executable,
     list: async (signal) => parseStacks(await execute(executable, ['ls', '--all', '--json'], 12_000, env, signal)),
+    stream: (receive, signal) => stream(executable, env, receive, signal),
     run: (args, timeout) => execute(executable, args, timeout, env),
   }
 }
 
 const exec = promisify(execFile)
+const MAX_SNAPSHOT = 4 * 1024 * 1024
 
 async function execute(executable: string, args: string[], timeout: number, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string> {
   try {
-    const { stdout } = await exec(executable, args, { cwd: homedir(), env, timeout, signal, maxBuffer: 4 * 1024 * 1024 })
+    const { stdout } = await exec(executable, args, { cwd: homedir(), env, timeout, signal, maxBuffer: MAX_SNAPSHOT })
     return stdout
   } catch (error) {
     const failure = error as { killed?: boolean; stderr?: string; code?: string | number; name?: string }
@@ -83,21 +86,95 @@ async function execute(executable: string, args: string[], timeout: number, env:
   }
 }
 
+async function stream(executable: string, env: NodeJS.ProcessEnv, receive: (stacks: CliStack[]) => void, signal: AbortSignal): Promise<'unsupported'> {
+  signal.throwIfAborted()
+  const child = spawn(executable, ['stream', '--json'], { cwd: homedir(), env, stdio: ['ignore', 'pipe', 'pipe'] })
+  // This is only the read-only feed process, never a manager or an action.
+  const stop = () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+  }
+  let spawnFailure: Error | undefined
+  child.on('error', (error) => { spawnFailure = error })
+  const { promise: closed, resolve } = Promise.withResolvers<number | null>()
+  child.once('close', resolve)
+  signal.addEventListener('abort', stop, { once: true })
+  let stderr = ''
+  child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-1200) })
+  let initialized = false
+  let timedOut = false
+  const deadline = setTimeout(() => { timedOut = true; stop() }, 12_000)
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  const parts: Buffer[] = []
+  let bytes = 0
+  try {
+    for await (const chunk of child.stdout as AsyncIterable<Buffer>) {
+      signal.throwIfAborted()
+      for (let offset = 0; offset < chunk.length;) {
+        const newline = chunk.indexOf(10, offset)
+        const end = newline === -1 ? chunk.length : newline
+        const part = chunk.subarray(offset, end)
+        bytes += part.length
+        if (bytes > MAX_SNAPSHOT) throw new Error('A devdeck stream snapshot exceeded 4 MiB.')
+        if (newline === -1) {
+          parts.push(part)
+          break
+        }
+        let line = part
+        if (parts.length) {
+          parts.push(part)
+          line = Buffer.concat(parts, bytes)
+          parts.length = 0
+        }
+        let stacks: CliStack[]
+        try {
+          const frame = JSON.parse(decoder.decode(line))
+          if (frame?.version !== 1 || frame.type !== 'snapshot' || !validStacks(frame.stacks)) throw new Error()
+          stacks = frame.stacks
+        } catch {
+          throw new Error('Unexpected JSON from devdeck stream. Check that Orca is using a supported devdeck executable.')
+        }
+        if (!initialized) clearTimeout(deadline)
+        initialized = true
+        bytes = 0
+        receive(stacks)
+        offset = newline + 1
+      }
+    }
+    signal.throwIfAborted()
+    if (initialized) throw new Error('Devdeck stream closed. Refresh stacks to reconnect.')
+    const code = await closed
+    signal.throwIfAborted()
+    if (timedOut) throw new Error('Devdeck stream did not send an initial snapshot in time.')
+    if (spawnFailure) throw spawnFailure
+    if (bytes === 0 && code === 2 && /^error: unrecognized subcommand 'stream'\s*$/m.test(stderr)) return 'unsupported'
+    throw new Error(stderr.trim() || 'Devdeck stream closed before sending an initial snapshot.')
+  } finally {
+    clearTimeout(deadline)
+    signal.removeEventListener('abort', stop)
+    stop()
+    await closed
+  }
+}
+
 const absolute = (value: unknown): value is string => typeof value === 'string' && isAbsolute(value) && !value.includes('\0')
 const textOrNull = (value: unknown) => value === null || typeof value === 'string'
 const count = (value: number) => Number.isSafeInteger(value) && value >= 0
 
+function validStacks(stacks: unknown): stacks is CliStack[] {
+  return Array.isArray(stacks) && (stacks as CliStack[]).every((s) => s && typeof s.id === 'string' && typeof s.state === 'string'
+    && absolute(s.root) && (s.worktree === null || absolute(s.worktree))
+    && (s.live ? absolute(s.runtime) : textOrNull(s.runtime))
+    && (s.pid === null || (count(s.pid) && s.pid > 0)) && textOrNull(s.profile) && textOrNull(s.error)
+    && [s.live, s.unresponsive, s.orphan, s.pinned].every((flag) => typeof flag === 'boolean')
+    && Array.isArray(s.processes) && s.processes.every((p) => p && typeof p.name === 'string' && typeof p.phase === 'string'
+      && count(p.restart_count) && Array.isArray(p.ports) && p.ports.every((b) => b && typeof b.name === 'string'
+        && count(b.port) && b.port <= 65535)))
+}
+
 export function parseStacks(stdout: string): CliStack[] {
   try {
-    const stacks = JSON.parse(stdout) as CliStack[]
-    if (Array.isArray(stacks) && stacks.every((s) => s && typeof s.id === 'string' && typeof s.state === 'string'
-      && absolute(s.root) && (s.worktree === null || absolute(s.worktree))
-      && (s.live ? absolute(s.runtime) : textOrNull(s.runtime))
-      && (s.pid === null || (count(s.pid) && s.pid > 0)) && textOrNull(s.profile) && textOrNull(s.error)
-      && [s.live, s.unresponsive, s.orphan, s.pinned].every((flag) => typeof flag === 'boolean')
-      && Array.isArray(s.processes) && s.processes.every((p) => p && typeof p.name === 'string' && typeof p.phase === 'string'
-        && count(p.restart_count) && Array.isArray(p.ports) && p.ports.every((b) => b && typeof b.name === 'string'
-          && count(b.port) && b.port <= 65535)))) return stacks
+    const stacks: unknown = JSON.parse(stdout)
+    if (validStacks(stacks)) return stacks
   } catch {
     // CLI and plugin versions can differ. Never render a partial response as a fresh snapshot.
   }

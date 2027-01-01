@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto'
+import { EventEmitter, once } from 'node:events'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative, sep } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { connect, terminalCommand, type Client, type CliStack } from './cli'
-import { actionArgs, matches, type Action, type Snapshot, type StackState } from './protocol'
+import { actionArgs, matches, type Action, type Snapshot, type StackState, type WatchResult } from './protocol'
 
 const PANEL = 'stacks'
 const TERMINAL_TITLES: Partial<Record<Action['kind'], string>> = {
@@ -41,8 +43,66 @@ async function scopedStacks(stacks: CliStack[], workspace: string, worktree: boo
   return result.sort((a, b) => a.folder.localeCompare(b.folder) || a.id.localeCompare(b.id))
 }
 
+type Frame = { revision: number; stacks: CliStack[] }
+
+class StackWatch {
+  readonly id = randomUUID()
+  readonly done: Promise<void>
+  readonly controller = new AbortController()
+  private readonly changes = new EventEmitter()
+  private frame: Frame = { revision: 0, stacks: [] }
+  private ended?: { legacy: Client } | { error: unknown }
+  lease?: NodeJS.Timeout
+
+  constructor(readonly workspaceId: string, readonly workspace: Extract<Workspace, { kind: 'local' }>,
+    launch: (receive: (stacks: CliStack[]) => void, signal: AbortSignal) => Promise<Client>) {
+    this.done = launch((stacks) => {
+      this.frame = { revision: this.frame.revision + 1, stacks }
+      this.changes.emit('update')
+    }, this.controller.signal).then(
+      (legacy) => { this.ended = { legacy }; this.changes.emit('update') },
+      (error: unknown) => { this.ended = { error }; this.changes.emit('update') },
+    )
+  }
+
+  async next(after: number) {
+    const { signal } = this.controller
+    if (!this.ended && this.frame.revision === after) {
+      // Stay below Orca's request timeout without expecting heartbeats from devdeck.
+      const timeout = AbortSignal.timeout(20_000)
+      try {
+        await once(this.changes, 'update', { signal: AbortSignal.any([signal, timeout]) })
+      } catch (error) {
+        if (!timeout.aborted) throw error
+      }
+    }
+    signal.throwIfAborted()
+    const ended = this.ended
+    if (ended) {
+      if ('error' in ended) throw ended.error
+      return ended
+    }
+    return this.frame.revision !== after ? this.frame : null
+  }
+
+  stop() {
+    clearTimeout(this.lease)
+    this.controller.abort()
+  }
+}
+
 export function makeWorker(openClient: (configured: unknown) => Promise<Client>) {
-  return function activate(orca: OrcaWorkerApi): void {
+  const watches = new Map<string, StackWatch>()
+  const running = new Set<StackWatch>()
+
+  function stop(panelId: string, watch: StackWatch) {
+    watch.stop()
+    void watch.done.then(() => {
+      if (watches.get(panelId) === watch) watches.delete(panelId)
+    })
+  }
+
+  function activate(orca: OrcaWorkerApi): void {
     let actionInFlight = false
 
     async function assertFocused(id: string, signal: AbortSignal) {
@@ -65,13 +125,72 @@ export function makeWorker(openClient: (configured: unknown) => Promise<Client>)
       return { kind: 'local', path, name: row.name, worktree: row.kind === 'worktree' }
     }
 
+    async function snapshot(workspaceId: string, workspace: Extract<Workspace, { kind: 'local' }>,
+      rows: CliStack[], signal: AbortSignal): Promise<Snapshot> {
+      const stacks = await scopedStacks(rows, workspace.path, workspace.worktree)
+      await assertFocused(workspaceId, signal)
+      return { kind: 'local', workspace: workspace.name, stacks }
+    }
+
     orca.panels.handle('devdeck.snapshot', async ({ workspaceId }, { signal }): Promise<Snapshot> => {
       const workspace = await localWorkspace(workspaceId, signal)
       if (workspace.kind === 'unavailable') return workspace
       const client = await openClient(await orca.settings.get('devdeckPath'))
-      const stacks = await scopedStacks(await client.list(signal), workspace.path, workspace.worktree)
-      await assertFocused(workspaceId, signal)
-      return { kind: 'local', workspace: workspace.name, stacks }
+      return snapshot(workspaceId, workspace, await client.list(signal), signal)
+    })
+
+    orca.panels.handle('devdeck.watch', async ({ workspaceId, cursor }, { signal, panel }): Promise<WatchResult> => {
+      if (panel.surface !== 'panel' || panel.contributionId !== PANEL) throw new Error('Open the Devdeck panel to watch stacks.')
+      let watch = watches.get(panel.id)
+      if (!cursor) {
+        const workspace = await localWorkspace(workspaceId, signal)
+        if (workspace.kind === 'unavailable') return { mode: 'unavailable', snapshot: workspace }
+        signal.throwIfAborted()
+        const previous = watches.get(panel.id)
+        if (previous) stop(panel.id, previous)
+        watch = new StackWatch(workspaceId, workspace, async (receive, lifetime) => {
+          await previous?.done
+          lifetime.throwIfAborted()
+          const client = await openClient(await orca.settings.get('devdeckPath'))
+          await client.stream(receive, lifetime)
+          return client
+        })
+        const started = watch
+        running.add(started)
+        void started.done.then(() => running.delete(started))
+        watches.set(panel.id, started)
+      }
+      if (!watch || watch.workspaceId !== workspaceId || (cursor && watch.id !== cursor.id)) {
+        throw new Error('Devdeck stream disconnected. Refresh stacks to reconnect.')
+      }
+      const current = watch
+      const cancel = () => stop(panel.id, current)
+      clearTimeout(current.lease)
+      signal.addEventListener('abort', cancel, { once: true })
+      try {
+        signal.throwIfAborted()
+        const frame = await current.next(cursor?.revision ?? 0)
+        if (frame && 'legacy' in frame) {
+          const rows = await frame.legacy.list(signal)
+          const data = await snapshot(workspaceId, current.workspace, rows, signal)
+          cancel()
+          return { mode: 'legacy', snapshot: data }
+        }
+        const data = frame ? await snapshot(workspaceId, current.workspace, frame.stacks, signal) : null
+        current.controller.signal.throwIfAborted()
+        return { mode: 'stream', cursor: { id: current.id, revision: frame?.revision ?? cursor?.revision ?? 0 }, snapshot: data }
+      } catch (error) {
+        cancel()
+        throw error
+      } finally {
+        signal.removeEventListener('abort', cancel)
+        if (!current.controller.signal.aborted) {
+          // The panel normally reattaches immediately. Reap a feed if it closes
+          // in the gap between requests, when there is no request to cancel.
+          current.lease = setTimeout(cancel, 5_000)
+          current.lease.unref()
+        }
+      }
     })
 
     orca.panels.handle('devdeck.action', async ({ workspaceId, action }, { signal, panel }) => {
@@ -111,6 +230,15 @@ export function makeWorker(openClient: (configured: unknown) => Promise<Client>)
       }
     })
   }
+
+  async function deactivate() {
+    for (const [panelId, watch] of watches) stop(panelId, watch)
+    await Promise.all([...running].map((watch) => watch.done))
+  }
+
+  return { default: activate, deactivate }
 }
 
-export default makeWorker(connect)
+const worker = makeWorker(connect)
+export default worker.default
+export const deactivate = worker.deactivate

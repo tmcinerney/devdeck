@@ -1,8 +1,8 @@
 import { test } from 'node:test'
-import { afterEach, assert, mockHost, mount, type TestPanel } from 'orca/testing'
+import { afterEach, assert, hostError, mockHost, mount, type MockRequests, type TestPanel } from 'orca/testing'
 import * as panelModule from './panel'
 import { backend, context, frontend, workspaceId } from './fixtures'
-import type { Snapshot } from './protocol'
+import type { Snapshot, WatchResult } from './protocol'
 
 let panel: TestPanel | undefined
 afterEach(() => panel?.unmount())
@@ -10,9 +10,19 @@ afterEach(() => panel?.unmount())
 const snapshot = { kind: 'local', workspace: 'shop-login', stacks: [backend, frontend] } satisfies Snapshot
 const sibling = { ...context, workspaceId: 'other', displayName: 'shop-login-v2' }
 
-function mountPanel(requests: NonNullable<Parameters<typeof mockHost>[0]>['requests']) {
-  return mount(panelModule, { host: mockHost({
-    capabilities: ['workspace:read'], results: { 'workspace.readContext': context }, requests,
+function mountPanel(requests: MockRequests, visible = true) {
+  const fallback = requests['devdeck.snapshot']
+  return mount(panelModule, { visible, host: mockHost({
+    capabilities: ['workspace:read', 'settings:own'],
+    results: { 'workspace.readContext': context },
+    requests: {
+      'devdeck.watch': async (input) => {
+        const data = typeof fallback === 'function' ? await fallback(input) : fallback
+        if (!data) assert.fail('no legacy fixture')
+        return { mode: data.kind === 'local' ? 'legacy' : 'unavailable', snapshot: data }
+      },
+      ...requests,
+    },
   }) })
 }
 
@@ -128,4 +138,73 @@ test('an unavailable workspace has no command controls', async () => {
   assert.equal(panel.find({ text: 'Dashboard' }), null)
   assert.equal(panel.find({ text: 'Start stack' }), null)
   assert.deepEqual(panel.refusals, [])
+})
+
+test('a broken feed clears its cards and Refresh starts a new feed', async () => {
+  let reconnect = false
+  panel = await mountPanel({
+    'devdeck.watch': ({ cursor }) => {
+      if (reconnect && !cursor) return { mode: 'legacy', snapshot: { ...snapshot, stacks: [frontend] } }
+      if (!cursor) return { mode: 'stream', cursor: { id: 'fixture', revision: 1 }, snapshot }
+      throw hostError('action_failed', 'Devdeck stream closed.')
+    },
+  })
+  await panel.settled()
+  assert.equal(panel.find({ type: 'Callout' })?.props.title, 'Could not load stacks')
+  assert.deepEqual(panel.findAll({ type: 'Card' }), [])
+  reconnect = true
+  await panel.press({ label: 'Refresh stacks' })
+  assert.equal(panel.find({ type: 'Callout' }), null)
+  assert.deepEqual(panel.findAll({ type: 'Card' }).map((card) => card.props.title), ['shop-login/web'])
+})
+
+test('legacy refresh removes a stale confirmation when the manager changes', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'] })
+  let data: Snapshot = snapshot
+  panel = await mountPanel({ 'devdeck.snapshot': () => data })
+  await panel.press({ text: 'Shut down' })
+  assert.ok(panel.find({ text: 'Confirm' }))
+  data = { ...snapshot, stacks: [{ ...backend, pid: 43 }, frontend] }
+  t.mock.timers.tick(5000)
+  await panel.settled()
+  assert.equal(panel.find({ text: 'Confirm' }), null)
+})
+
+test('starts only while visible and ignores a late feed update from before hiding', { timeout: 3000 }, async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const tail = Promise.withResolvers<WatchResult>()
+  const pending = Promise.withResolvers<void>()
+  let starts = 0
+  panel = await mountPanel({
+    'devdeck.watch': ({ cursor }) => {
+      if (cursor) {
+        if (cursor.revision !== 1) assert.fail('a hidden panel must not continue its old feed')
+        pending.resolve()
+        return tail.promise
+      }
+      starts++
+      return starts === 1
+        ? { mode: 'stream', cursor: { id: 'first', revision: 1 }, snapshot }
+        : { mode: 'unavailable', snapshot: { kind: 'unavailable', message: 'Current workspace only.' } }
+    },
+  }, false)
+  try {
+    assert.equal(starts, 0)
+    await panel.setVisible(true)
+    t.mock.timers.tick(250)
+    await pending.promise
+    const hidden = panel.setVisible(false)
+    t.mock.timers.tick(250)
+    tail.resolve({ mode: 'stream', cursor: { id: 'first', revision: 2 }, snapshot })
+    await hidden
+    assert.equal(starts, 1)
+    assert.deepEqual(panel.findAll({ type: 'Card' }), [])
+    await panel.setVisible(true)
+    t.mock.timers.tick(250)
+    await panel.settled()
+    assert.equal(starts, 2)
+    assert.equal(panel.find({ type: 'EmptyState' })?.props.description, 'Current workspace only.')
+  } finally {
+    tail.resolve({ mode: 'unavailable', snapshot: { kind: 'unavailable', message: 'Test finished.' } })
+  }
 })

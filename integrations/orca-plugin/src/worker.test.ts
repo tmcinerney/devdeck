@@ -1,10 +1,12 @@
-import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { test } from 'node:test'
+import { mockHost, mountWorker } from 'orca/testing'
 import { backend, context, workspaceId } from './fixtures'
 import { makeWorker } from './worker'
-import { terminalCommand, type CliStack } from './cli'
+import { connect, terminalCommand, type Client, type CliStack } from './cli'
 import type { Action } from './protocol'
 
 const caller = { panel: 'stacks' }
@@ -21,6 +23,16 @@ async function fixture(fn: (dir: string) => Promise<void>) {
 
 function sample(root: string, worktree: string | null, runtime: string | null): CliStack {
   return { ...backend, root, worktree, runtime, orphan: false, live: runtime !== null, pid: runtime === null ? null : 42 }
+}
+
+function client(overrides: Partial<Client>): Client {
+  return {
+    executable: '/fixture/devdeck',
+    stream: async () => 'unsupported',
+    list: async () => assert.fail('fixture did not expect ls'),
+    run: async () => assert.fail('fixture did not expect an action'),
+    ...overrides,
+  }
 }
 
 function hostFor(path: string, hostId = 'local', kind = 'worktree') {
@@ -45,11 +57,12 @@ test('canonical scopes match multiple stack roots but exclude siblings, nested w
     sample(sibling, sibling, '/runtime/sibling'), sample(nested, nested, '/runtime/nested'),
     sample(join(root, 'escape'), root, '/runtime/escape'), { ...sample(root, null, '/runtime/orphan'), orphan: true }]
   const host = hostFor(alias)
-  const worker = await mountWorker({ default: makeWorker(async () => ({
-    executable: '/fixture/devdeck', list: async () => stacks, run: async () => assert.fail('not an action'),
-  })) }, { host })
+  const worker = await mountWorker(makeWorker(async () => client({ list: async () => stacks })), { host })
   try {
-    const state = await worker.request('devdeck.snapshot', { workspaceId }, caller)
+    const result = await worker.request('devdeck.watch', { workspaceId }, caller)
+    assert.equal(result.mode, 'legacy')
+    const state = result.snapshot
+    assert.ok(state)
     assert.equal(state.kind, 'local')
     if (state.kind !== 'local') assert.fail('expected local worktree')
     assert.deepEqual(state.stacks.map((s) => [s.folder, s.root, s.live]), [['api', api, true], ['web', web, false]])
@@ -67,11 +80,9 @@ test('folder workspace includes its own checkout subtree, not nested worktrees',
   for (const path of [owned, nested, standalone]) await mkdir(path, { recursive: true })
   const nestedStack = sample(nested, nested, '/runtime/nested')
   const host = hostFor(folder, 'local', 'folder')
-  const worker = await mountWorker({ default: makeWorker(async () => ({
-    executable: '/fixture/devdeck',
+  const worker = await mountWorker(makeWorker(async () => client({
     list: async () => [sample(owned, parent, '/runtime/api'), nestedStack, sample(standalone, null, null)],
-    run: async () => assert.fail('nested worktree must not dispatch'),
-  })) }, { host })
+  })), { host })
   try {
     const state = await worker.request('devdeck.snapshot', { workspaceId }, caller)
     assert.equal(state.kind, 'local')
@@ -87,10 +98,10 @@ test('folder workspace includes its own checkout subtree, not nested worktrees',
 
 test('remote workspace never resolves or runs devdeck', async () => {
   const host = hostFor('/shared-looking/path', 'ssh:remote')
-  const worker = await mountWorker({ default: makeWorker(async () => assert.fail('not a local worktree')) }, { host })
+  const worker = await mountWorker(makeWorker(async () => assert.fail('not a local worktree')), { host })
   try {
-    const result = await worker.request('devdeck.snapshot', { workspaceId }, caller)
-    assert.equal(result.kind, 'unavailable')
+    const result = await worker.request('devdeck.watch', { workspaceId }, caller)
+    assert.equal(result.mode, 'unavailable')
     await assert.rejects(worker.request('devdeck.action', { workspaceId, action: { kind: 'dashboard' } }, caller), /local workspaces/)
     assert.deepEqual(host.callsOf('terminal.create'), [])
   } finally {
@@ -107,9 +118,9 @@ test('validates fresh manager identity and allowed action; dispatches only exact
   let stack = live
   const commands: string[][] = []
   const executable = '/Tools With Space/devdeck'
-  const worker = await mountWorker({ default: makeWorker(async () => ({
+  const worker = await mountWorker(makeWorker(async () => client({
     executable, list: async () => [stack], run: async (args) => { commands.push(args); return 'Done' },
-  })) }, { host })
+  })), { host })
   try {
     const request = (action: Action) =>
       worker.request('devdeck.action', { workspaceId, action }, caller)
@@ -154,14 +165,12 @@ test('refuses to dispatch when focus changes during action discovery', () => fix
   const host = hostFor(root)
   const runtime = '/fixture/runtime'
   const stack = sample(root, root, runtime)
-  const worker = await mountWorker({ default: makeWorker(async () => ({
-    executable: '/fixture/devdeck',
+  const worker = await mountWorker(makeWorker(async () => client({
     list: async () => {
       host.respond('workspace.readContext', { ...context, workspaceId: 'another-worktree' })
       return [stack]
     },
-    run: async () => assert.fail('stale workspace must not run a command'),
-  })) }, { host })
+  })), { host })
   try {
     await assert.rejects(worker.request('devdeck.action', {
       workspaceId, action: { kind: 'down', target: { root, runtime, pid: 42 } },
@@ -169,4 +178,95 @@ test('refuses to dispatch when focus changes during action discovery', () => fix
   } finally {
     await worker.deactivate()
   }
+}))
+
+test('streams scoped replacements on one connection and uses fresh discovery for actions', { timeout: 2500 }, () => fixture(async (dir) => {
+  const root = join(dir, 'shop')
+  const sibling = join(dir, 'other')
+  await mkdir(root)
+  await mkdir(sibling)
+  const old = sample(root, null, '/runtime/shop')
+  const foreign = sample(sibling, null, '/runtime/other')
+  let receive!: (rows: CliStack[]) => void
+  let starts = 0
+  let stops = 0
+  let lists = 0
+  const worker = await mountWorker(makeWorker(async () => client({
+    stream: (update, signal) => {
+      assert.equal(starts, stops, 'the replaced feed must stop before starting its successor')
+      starts++
+      receive = update
+      receive([old, foreign])
+      const done = Promise.withResolvers<never>()
+      signal.addEventListener('abort', () => { stops++; done.reject(signal.reason) }, { once: true })
+      return done.promise
+    },
+    list: async () => { lists++; return [{ ...old, pid: 43 }] },
+  })), { host: hostFor(root) })
+  try {
+    const first = await worker.request('devdeck.watch', { workspaceId }, caller)
+    if (first.mode !== 'stream' || first.snapshot?.kind !== 'local') assert.fail('expected scoped stream')
+    assert.deepEqual(first.snapshot.stacks.map((stack) => stack.root), [root])
+    await assert.rejects(worker.request('devdeck.action', {
+      workspaceId, action: { kind: 'down', target: { root, runtime: old.runtime, pid: 42 } },
+    }, caller), /stack changed/)
+    assert.equal(lists, 1)
+    receive([{ ...old, state: 'hung', unresponsive: true }])
+    receive([foreign])
+    const next = await worker.request('devdeck.watch', { workspaceId, cursor: first.cursor }, caller)
+    if (next.mode !== 'stream' || next.snapshot?.kind !== 'local') assert.fail('expected next scoped stream snapshot')
+    assert.deepEqual(next.snapshot.stacks, [])
+    assert.equal(starts, 1)
+    assert.equal(lists, 1)
+
+    const replacement = await worker.request('devdeck.watch', { workspaceId }, caller)
+    assert.equal(replacement.mode, 'stream')
+    assert.equal(stops, 1)
+    await assert.rejects(worker.request('devdeck.watch', { workspaceId, cursor: next.cursor }, caller), /disconnected/)
+  } finally {
+    await worker.deactivate()
+  }
+  assert.equal(stops, 2)
+}))
+
+const realStream = process.env.DEVDECK_ORCA_TEST_STREAM
+test('consumes the real stream against an isolated allow list and reaps it', { skip: !realStream, timeout: 10_000 }, (t) => fixture(async (dir) => {
+  if (!realStream) assert.fail('missing fixture binary')
+  const root = join(dir, 'shop')
+  const foreign = join(dir, 'other')
+  const config = join(dir, 'config.toml')
+  const allowed = join(dir, 'allowed')
+  const pidFile = join(dir, 'stream.pid')
+  const wrapper = join(dir, 'devdeck')
+  await mkdir(root)
+  await mkdir(foreign)
+  await writeFile(config, '')
+  const fixtureEnv = [
+    `DEVDECK_CONFIG=${config}`, `DEVDECK_RUNTIME_DIRS=${join(dir, 'runtime')}`, `DEVENV_HOME=${dir}`,
+    'DEVDECK_WORKTREES=0', 'DEVDECK_AVAILABLE=1',
+  ]
+  await writeFile(wrapper, `#!/bin/sh
+unset DEVDECK_PIN
+printf '%s\\n' "$$" > ${terminalCommand([pidFile])}
+exec ${terminalCommand(['/usr/bin/env', ...fixtureEnv, realStream])} "$@"
+`, { mode: 0o700 })
+  const worker = await mountWorker(makeWorker(() => connect(wrapper)), { host: hostFor(root, 'local', 'folder') })
+  const abort = () => { void worker.deactivate() }
+  t.signal.addEventListener('abort', abort, { once: true })
+  let pid: number
+  try {
+    const first = await worker.request('devdeck.watch', { workspaceId }, caller)
+    if (first.mode !== 'stream' || first.snapshot?.kind !== 'local') assert.fail('expected initial snapshot')
+    assert.deepEqual(first.snapshot.stacks, [])
+    pid = Number(await readFile(pidFile, 'utf8'))
+    await writeFile(allowed, `${root}\n${foreign}\n`)
+    const next = await worker.request('devdeck.watch', { workspaceId, cursor: first.cursor }, caller)
+    if (next.mode !== 'stream' || next.snapshot?.kind !== 'local') assert.fail('expected scoped update from same stream')
+    assert.deepEqual(next.snapshot.stacks.map(({ root, live }) => ({ root, live })), [{ root, live: false }])
+    assert.equal(Number(await readFile(pidFile, 'utf8')), pid)
+  } finally {
+    t.signal.removeEventListener('abort', abort)
+    await worker.deactivate()
+  }
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
 }))

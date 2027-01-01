@@ -1,12 +1,12 @@
 import {
   atom, Badge, Box, Button, Callout, Card, EmptyState, Heading, host, IconButton,
-  Input, on, plugin, read, Row, set, shell, Spinner, Stack, Text, type PanelContext,
+  Input, on, plugin, read, Row, set, settings, shell, Spinner, Stack, Text, type PanelContext,
 } from 'orca'
-import { isOff, matches, reachable, type Action, type Process, type Snapshot, type StackAction, type StackState } from './protocol'
+import { isOff, matches, reachable, type Action, type Cursor, type Process, type Snapshot, type StackAction, type StackState } from './protocol'
 
 type Notice = { text: string; error: boolean }
 type Confirmation = { action: Action; label: string; stack: StackState; name?: string }
-type Scope = { id: string; refresh?: AbortController; action?: AbortController }
+type Scope = { id: string; visible: PanelContext['visible']; reader?: AbortController; legacyAt?: number; action?: AbortController }
 
 const snapshot = atom<Snapshot | null>(null)
 const active = atom<Scope | null>(null)
@@ -16,39 +16,81 @@ const confirmation = atom<Confirmation | null>(null)
 const taskDraft = atom<{ stack: StackState; value: string } | null>(null)
 const busy = atom(false)
 
-async function refresh(scope: Scope) {
-  if (read(active) !== scope || scope.refresh || scope.action) return
-  const controller = new AbortController()
-  scope.refresh = controller
-  try {
-    const data = await plugin.request('devdeck.snapshot', { workspaceId: scope.id }, { signal: controller.signal })
-    if (read(active) !== scope || controller.signal.aborted) return
-    set(snapshot, data)
+function clearStacks() {
+  set(snapshot, null)
+  set(confirmation, null)
+  set(taskDraft, null)
+}
+
+function applySnapshot(data: Snapshot) {
+  const prompt = read(confirmation)
+  const draft = read(taskDraft)
+  if (prompt && (data.kind !== 'local' || !data.stacks.some((stack) => matches(stack, prompt.stack)))) set(confirmation, null)
+  if (draft && (data.kind !== 'local' || !data.stacks.some((stack) => matches(stack, draft.stack)))) set(taskDraft, null)
+  set(snapshot, data)
+  set(loadError, null)
+}
+
+function stopReading(scope: Scope) {
+  scope.reader?.abort()
+  scope.reader = undefined
+}
+
+async function refresh(scope: Scope, restart = false) {
+  if (read(active) !== scope || !read(scope.visible)) return
+  if (restart) {
+    stopReading(scope)
+    scope.legacyAt = undefined
+    clearStacks()
     set(loadError, null)
+  }
+  if (scope.reader) return
+  const controller = new AbortController()
+  scope.reader = controller
+  const { signal } = controller
+  const current = () => !signal.aborted && read(active) === scope && read(scope.visible)
+  const input = { workspaceId: scope.id }
+  try {
+    if (scope.legacyAt !== undefined) {
+      const data = await plugin.request('devdeck.snapshot', input, { signal })
+      if (current()) applySnapshot(data)
+      return
+    }
+    let cursor: Cursor | undefined
+    while (current()) {
+      const result = await plugin.request('devdeck.watch', cursor ? { ...input, cursor } : input, { signal })
+      if (!current()) return
+      if (result.snapshot) applySnapshot(result.snapshot)
+      if (result.mode !== 'stream') {
+        if (result.mode === 'legacy') scope.legacyAt = 0
+        return
+      }
+      cursor = result.cursor
+    }
   } catch (error) {
-    if (read(active) !== scope || controller.signal.aborted) return
-    set(snapshot, null)
-    set(confirmation, null)
-    set(taskDraft, null)
+    if (!current()) return
+    clearStacks()
     set(loadError, error instanceof Error ? error.message : String(error))
   } finally {
-    if (scope.refresh === controller) scope.refresh = undefined
+    if (scope.reader === controller) {
+      scope.reader = undefined
+      if (scope.legacyAt !== undefined) scope.legacyAt = Date.now() + 5000
+    }
   }
 }
 
 export function setup(ctx: PanelContext) {
   let eventSeen = false
+  let visible = read(ctx.visible)
   function select(id?: string) {
     if (ctx.signal.aborted) return
     const previous = read(active)
     if (previous?.id === id) return
-    previous?.refresh?.abort()
+    if (previous) stopReading(previous)
     previous?.action?.abort()
-    const scope = id ? { id } : null
+    const scope = id ? { id, visible: ctx.visible } : null
     set(active, scope)
-    set(snapshot, null)
-    set(confirmation, null)
-    set(taskDraft, null)
+    clearStacks()
     set(loadError, null)
     set(notice, null)
     set(busy, false)
@@ -58,27 +100,41 @@ export function setup(ctx: PanelContext) {
   ctx.subscriptions.push(on('workspace.changed', ({ context }) => {
     eventSeen = true
     select(context?.workspaceId)
+  }), settings.onDidChange(({ key }) => {
+    const scope = read(active)
+    if (key !== 'devdeckPath' || !scope) return
+    void refresh(scope, true)
   }))
   void host.call('workspace.readContext', {}, { signal: ctx.signal }).then(
     (context) => { if (!eventSeen) select(context?.workspaceId) },
     (error: Error) => { if (!eventSeen && !ctx.signal.aborted) set(loadError, error.message) },
   )
+  // The SDK exposes visibility as a read-only atom, not a change event.
+  // This timer checks it locally; only older CLIs run periodic discovery.
   const timer = setInterval(() => {
+    const nowVisible = read(ctx.visible)
     const scope = read(active)
-    if (scope && read(ctx.visible)) void refresh(scope)
-  }, 5000)
+    if (scope && nowVisible !== visible) {
+      if (nowVisible) void refresh(scope, true)
+      else {
+        stopReading(scope)
+        clearStacks()
+      }
+    } else if (scope && nowVisible && !scope.action && scope.legacyAt !== undefined && Date.now() >= scope.legacyAt) {
+      void refresh(scope)
+    }
+    visible = nowVisible
+  }, 250)
   return () => {
     clearInterval(timer)
     const scope = read(active)
-    scope?.refresh?.abort()
+    if (scope) stopReading(scope)
     scope?.action?.abort()
   }
 }
 
 async function run(scope: Scope, action: Action) {
   if (read(active) !== scope || read(snapshot)?.kind !== 'local' || scope.action) return
-  scope.refresh?.abort()
-  scope.refresh = undefined
   const controller = new AbortController()
   scope.action = controller
   set(confirmation, null)
@@ -97,7 +153,7 @@ async function run(scope: Scope, action: Action) {
     scope.action = undefined
     if (read(active) === scope && !controller.signal.aborted) {
       set(busy, false)
-      void refresh(scope)
+      if (scope.legacyAt !== undefined) void refresh(scope)
     }
   }
 }
@@ -201,7 +257,7 @@ export default function Panel() {
   return <Box padding="sm" gap="sm">
     <Row gap="xs" wrap align="center" justify="between">
       <Heading level={1}>Devdeck</Heading>
-      {scope && <IconButton icon="refresh" label="Refresh stacks" size="sm" disabled={read(busy)} onPress={() => refresh(scope)} />}
+      {scope && <IconButton icon="refresh" label="Refresh stacks" size="sm" disabled={read(busy)} onPress={() => refresh(scope, true)} />}
     </Row>
     {error ? <Callout title="Could not load stacks" tone="danger">{error}</Callout>
       : !scope ? <EmptyState title="No active workspace" description="Open a local workspace to see its devenv stacks." />

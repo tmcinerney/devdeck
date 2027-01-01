@@ -23,6 +23,12 @@ export type Snapshot =
   | { kind: 'local'; workspace: string; stacks: StackState[] }
   | { kind: 'unavailable'; message: string }
 
+export type Cursor = { id: string; revision: number }
+
+export type WatchResult =
+  | { mode: 'stream'; cursor: Cursor; snapshot: Snapshot | null }
+  | { mode: 'legacy' | 'unavailable'; snapshot: Snapshot }
+
 export type StackAction = 'up' | 'down' | 'terminate' | 'start' | 'stop' | 'restart' | 'restart-all'
   | 'logs' | 'attach' | 'wait' | 'tasks' | 'run'
 
@@ -79,6 +85,7 @@ export function actionArgs(action: Exclude<Action, { kind: 'dashboard' }>, stack
 
 declare module 'orca' {
   interface PluginRequests {
+    'devdeck.watch': { input: { workspaceId: string; cursor?: Cursor }; output: WatchResult }
     'devdeck.snapshot': { input: { workspaceId: string }; output: Snapshot }
     'devdeck.action': { input: { workspaceId: string; action: Action }; output: { message: string } }
   }
